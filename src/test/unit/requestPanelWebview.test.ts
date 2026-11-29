@@ -1221,7 +1221,8 @@ describe('RequestPanel Webview', () => {
     assert.match(script, /var compareSettings = normalizeCompareSettings\(\);/);
     assert.match(script, /options:\s*cloneCompareSettings\(compareSettings\)/);
     assert.match(script, /compareSettings = normalizeCompareSettings\(msg\.compareSettings\);/);
-    assert.match(script, /foldUnchangedSections:\s*value \? value\.foldUnchangedSections !== false : DEFAULT_COMPARE_FOLD_UNCHANGED/);
+    const responseFormattingSource = readSourceFile('src/webview/client/responseFormatting.ts');
+    assert.match(responseFormattingSource, /foldUnchangedSections:\s*value \? value\.foldUnchangedSections !== false : DEFAULT_COMPARE_FOLD_UNCHANGED/);
     assert.match(script, /type: 'saveTabState'[\s\S]*compareSettings: cloneCompareSettings\(compareSettings\)/);
     assert.match(script, /var compareContextActive = !!lastResponse \|\| pinnedResponses\.length > 0;/);
     assert.match(script, /tr\('webview\.compareFoldUnchanged'\)/);
@@ -1868,11 +1869,13 @@ describe('RequestPanel Webview', () => {
   });
 
   it('uses pre-request method and body type changes for the actual send path', () => {
+    const requestPreparationSource = readSourceFile('src/panels/requestPanel/requestPreparation.ts');
     assert.match(requestUtilsSource, /export function normalizeMethod\(method: string \| undefined, fallback: Request\['method'\] = 'GET'\): Request\['method'\]/);
     assert.match(requestExecutorSource, /const initialMethod = normalizeMethod\(message\.method\);/);
-    assert.match(requestExecutorSource, /const method = normalizeMethod\(requestState\.method, initialMethod\);/);
-    assert.match(requestExecutorSource, /requestState\.method = method;/);
-    assert.match(requestExecutorSource, /requestState\.bodyType = bodyType;/);
+    assert.match(requestExecutorSource, /prepareExecutableRequest\(/);
+    assert.match(requestPreparationSource, /const method = normalizeMethod\(requestState\.method, input\.initialMethod\);/);
+    assert.match(requestPreparationSource, /requestState\.method = method;/);
+    assert.match(requestPreparationSource, /requestState\.bodyType = bodyType;/);
     assert.match(requestExecutorSource, /this\.httpService\.send\(\s*method,\s*url,/);
   });
 
@@ -2132,14 +2135,15 @@ describe('RequestPanel Webview', () => {
   it('opens HTML preview automatically when meaningful static HTML exists', () => {
     assert.match(script, /function hasMeaningfulStaticPreview\(rawHtml\)/);
     assert.match(script, /function hasHtmlPreview\(tab\)/);
-    assert.match(script, /tab\.responseTab = \(contentType\.indexOf\('html'\) >= 0 && hasMeaningfulStaticPreview\(msg\.response\.body \|\| ''\)\) \? 'resPreview' : 'resBody';/);
+    assert.match(script, /var hasAutoHtmlPreview = contentType\.indexOf\('html'\) >= 0 && hasMeaningfulStaticPreview\(msg\.response\.body \|\| ''\);/);
+    assert.match(script, /tab\.responseTab = \(hasAutoHtmlPreview \|\| hasAutoImagePreview\) \? 'resPreview' : 'resBody';/);
     assert.match(script, /function switchResponseTabInContent\(mc, tabName\)/);
     assert.match(script, /const tab = tabs\.find\(function\(tt\) \{ return tt\.id === activeTabId; \}\);[\s\S]*tab\.responseTab = tabName;/);
     assert.match(script, /switchResponseTabInContent\(mc, t\.dataset\.tab\);/);
     assert.match(script, /TessraHtmlPreview\.hasMeaningfulStaticPreview\(rawHtml, getHtmlPreviewLocale\(\)\)/);
     assert.match(script, /return \{ displayLanguage: currentDisplayLanguage, translate: tr, format: tf \};/);
     assert.match(script, /function syncPreviewFrame\(preview, tab\)/);
-    assert.match(script, /const previewAvailable = lang === 'html' && hasHtmlPreview\(tab\);/);
+    assert.match(script, /const previewAvailable = \(lang === 'html' && hasHtmlPreview\(tab\)\) \|\| !!getImagePreviewInfo\(tab\);/);
     assert.match(script, /responseTabMarkup\('resPreview', tr\('webview\.preview'\), showPreview, 'responsePreviewPanel'\)/);
     assert.match(script, /<div id="responsePreviewPanel" role="tabpanel" aria-labelledby="responseTab-resPreview"/);
     assert.match(script, /TessraHtmlPreview\.syncPreviewFrame\(preview, tab, getHtmlPreviewLocale\(\)\);/);
@@ -2978,7 +2982,7 @@ describe('RequestPanel Webview', () => {
 
   it('uses the 500 item history retention fallback for status messages', () => {
     assert.match(source, /getConfiguration\('tessra'\)\.get<number>\('historyMaxItems', 500\)/);
-    assert.match(source, /History: \$\{removed\} old items removed \(max \$\{maxItems\}\)/);
+    assert.match(source, /LocalizationService\.t\('status\.historyTrimmed', \{ removed, maxItems \}\)/);
   });
 
   it('renders response search controls and search syncing helpers', () => {
@@ -3158,8 +3162,11 @@ describe('RequestPanel Webview', () => {
   });
 
   it('persists collection runner results to history when enabled', () => {
+    const requestPreparationSource = readSourceFile('src/panels/requestPanel/requestPreparation.ts');
     assert.match(collectionRunnerSource, /let historyRequest: Request \| null = null;/);
-    assert.match(collectionRunnerSource, /historyRequest = redactor\.hasSecrets\s*\? createSecretHistorySnapshot\([\s\S]*?: createHistoryRequestSnapshot\(/);
+    assert.match(collectionRunnerSource, /prepareExecutableRequest\(/);
+    assert.match(collectionRunnerSource, /historyRequest = prepared\.historySnapshot;/);
+    assert.match(requestPreparationSource, /const historySnapshot = redactor\.hasSecrets\s*\? createSecretHistorySnapshot\([\s\S]*?: createHistoryRequestSnapshot\(/);
     // 실행 중단 여부와 저장 설정을 확인한 뒤 execution context까지 전달하는 계약을 검증한다.
     assert.match(collectionRunnerSource, /if \(!isStopped\(\) && settings\.saveToHistory && historyRequest\) \{/);
     assert.match(collectionRunnerSource, /this\.host\.saveToHistory\([\s\S]*?historyRequest,[\s\S]*?response && \(!getSseSnapshot\(response\) \|\| getSseSnapshot\(response\)!\.state === 'completed'\)\s*\? \{ status: response\.status, statusText: response\.statusText, time: response\.time \} : null,[\s\S]*?createRequestTiming\(requestStartedAt\),[\s\S]*?input\.context/);

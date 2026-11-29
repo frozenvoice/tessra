@@ -205,7 +205,7 @@ export interface Environment {
   variables: KeyValue[];
 }
 
-export type CodegenTarget = 'curl' | 'fetch' | 'axios' | 'java';
+export type CodegenTarget = 'curl' | 'fetch' | 'axios' | 'java' | 'python' | 'go' | 'powershell';
 export type CompareMode = 'raw' | 'normalized' | 'pretty';
 
 export interface CompareSettings {
@@ -243,6 +243,7 @@ export enum MessageType {
   StopCollectionRun = 'stopCollectionRun',
   StartCollectionRun = 'startCollectionRun',
   RerunFailedCollection = 'rerunFailedCollection',
+  ExportCollectionRunReport = 'exportCollectionRunReport',
   PickFile = 'pickFile',
   GenerateCode = 'generateCode',
   OpenDefaultHeaders = 'openDefaultHeaders',
@@ -448,6 +449,11 @@ export interface CollectionRunRequestChoice {
 export interface RerunFailedCollectionMessage {
   type: MessageType.RerunFailedCollection;
   failedIndices: number[];
+}
+
+export interface ExportCollectionRunReportMessage {
+  type: MessageType.ExportCollectionRunReport;
+  format: 'json' | 'markdown';
 }
 
 export interface PickFileMessage {
@@ -671,6 +677,7 @@ export type IncomingWebviewMessage =
   | StopCollectionRunMessage
   | StartCollectionRunMessage
   | RerunFailedCollectionMessage
+  | ExportCollectionRunReportMessage
   | PickFileMessage
   | GenerateCodeMessage
   | OpenDefaultHeadersMessage

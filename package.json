@@ -233,6 +233,11 @@
         "icon": "$(terminal)"
       },
       {
+        "command": "tessra.importCurlFromClipboard",
+        "title": "%command.importCurlFromClipboard%",
+        "icon": "$(clippy)"
+      },
+      {
         "command": "tessra.importCollection",
         "title": "%command.importCollection%",
         "icon": "$(folder-opened)"
@@ -392,6 +397,11 @@
           "command": "tessra.importCurl",
           "when": "view == tessra-collections",
           "group": "2_import@2"
+        },
+        {
+          "command": "tessra.importCurlFromClipboard",
+          "when": "view == tessra-collections",
+          "group": "2_import@3"
         },
         {
           "command": "tessra.collapseAll",

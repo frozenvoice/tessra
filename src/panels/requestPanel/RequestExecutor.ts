@@ -1,8 +1,6 @@
 import { HttpService, SendHandle } from '../../services/HttpService';
 import { RequestDeadline, RequestTimeoutError } from '../../services/RequestDeadline';
 import { getSseSnapshot, SseStreamUpdate } from '../../services/SseStream';
-import { VariableService } from '../../services/VariableService';
-import { PathVariableService } from '../../services/PathVariableService';
 import {
   KeyValue,
   MessageType,
@@ -11,24 +9,16 @@ import {
   ScriptExecutionResult,
   SendRequestMessage,
 } from '../../models/types';
-import { AuthService } from '../../services/AuthService';
-import { RequestBodyService } from '../../services/RequestBodyService';
 import { ScriptRunner } from '../../services/ScriptRunner';
 import { LocalizationService } from '../../services/LocalizationService';
 import { ExecutionContext, hasEnvironmentChanges } from './executionContext';
 import { SecretRedactor } from '../../services/secretVariables';
-import { SecretExecutionHost, requestVariableTexts, secretDiagnostic, createSecretHistorySnapshot } from './secretExecution';
+import { SecretExecutionHost, requestVariableTexts, secretDiagnostic } from './secretExecution';
+import { prepareExecutableRequest } from './requestPreparation';
 import {
-  buildUrl,
-  cloneFormDataFields,
-  coalesceQueryParams,
   createCancelableDelay,
-  createHistoryRequestSnapshot,
   createRequestTiming,
   createScriptableRequest,
-  createUnresolvedVariableError,
-  findPayloadUnresolvedVariables,
-  findUnresolvedVariables,
   isScriptExecutionBlocked,
   normalizeBodyType,
   normalizeEpochMs,
@@ -150,68 +140,16 @@ export class RequestExecutor {
         }
       }
 
-      const method = normalizeMethod(requestState.method, initialMethod);
-      const bodyType = normalizeBodyType(requestState.bodyType);
-      requestState.method = method;
-      requestState.bodyType = bodyType;
-
-      const pathVariableOverrides = PathVariableService.pruneOverrides(
-        requestState.url,
-        message.pathVariableOverrides
-      );
-      const resolvedUrl = PathVariableService.resolveUrl(requestState.url, pathVariableOverrides, vars);
-      const resolvedHeaders = VariableService.resolveKeyValues(requestState.headers, vars);
-      const resolvedParams = VariableService.resolveKeyValues(requestState.params, vars);
-      const resolvedBody = VariableService.resolve(requestState.body ?? '', vars);
-      const resolvedFormData = cloneFormDataFields(requestState.formData ?? []).map((field) => ({
-        ...field,
-        key: VariableService.resolve(field.key, vars),
-        value: VariableService.resolve(field.value, vars),
-      }));
-      const resolvedBinaryFilePath = VariableService.resolve(requestState.binaryFilePath ?? '', vars);
-
-      const defaultHeaders = VariableService.resolveKeyValues(sourceDefaults, vars);
-      const requestKeySet = new Set(
-        resolvedHeaders.filter((header) => header.enabled && header.key).map((header) => header.key.toLowerCase())
-      );
-      const mergedDefaults = defaultHeaders.filter(
-        (header) => header.enabled && header.key && !requestKeySet.has(header.key.toLowerCase())
-      );
-      const finalHeaders = [...mergedDefaults, ...resolvedHeaders];
-      const finalParams = coalesceQueryParams(resolvedUrl, resolvedParams);
-      const unresolvedVariables = findUnresolvedVariables(
-        resolvedUrl,
-        finalHeaders,
-        finalParams,
-        resolvedBody,
-        requestState.auth,
-        vars
-      );
-      unresolvedVariables.push(...findPayloadUnresolvedVariables(resolvedFormData, resolvedBinaryFilePath, vars));
-      if (unresolvedVariables.length > 0) {
-        this.postTimedResponseError(tabId, createUnresolvedVariableError(unresolvedVariables), requestStartedAt);
-        return;
-      }
-
-      const credentialHeaderNames = AuthService.applyAuth(requestState.auth, finalHeaders, finalParams, vars);
-
-      let url: string;
+      let prepared: Awaited<ReturnType<typeof prepareExecutableRequest>>;
       try {
-        url = buildUrl(resolvedUrl, finalParams);
-      } catch {
-        this.postTimedResponseError(tabId, redactor.mask(`Invalid URL: ${resolvedUrl}`), requestStartedAt);
-        return;
-      }
-
-      let preparedBody: Awaited<ReturnType<typeof RequestBodyService.prepare>>;
-      try {
-        preparedBody = await RequestBodyService.prepare({
-          bodyType,
-          body: requestState.body ?? '',
-          formData: requestState.formData ?? [],
-          binaryFilePath: requestState.binaryFilePath ?? '',
-          headers: finalHeaders,
+        prepared = await prepareExecutableRequest({
+          requestState,
+          initialMethod,
+          pathVariableOverrides: message.pathVariableOverrides,
+          sourceDefaults,
           vars,
+          settings,
+          redactor,
         });
       } catch (err: unknown) {
         if (wasCanceled()) { publishCancellation(); return; }
@@ -219,23 +157,14 @@ export class RequestExecutor {
         return;
       }
 
+      if (!prepared.ok) {
+        this.postTimedResponseError(tabId, prepared.errorMessage, requestStartedAt);
+        return;
+      }
+
       if (wasCanceled()) { publishCancellation(); return; }
 
-      const executedRequest = createScriptableRequest({
-        method,
-        url,
-        headers: preparedBody.headers,
-        params: finalParams,
-        body: preparedBody.resolvedBody,
-        bodyType,
-        formData: preparedBody.resolvedFormData,
-        binaryFilePath: preparedBody.resolvedBinaryFilePath,
-        auth: { type: 'none' },
-      });
-      const historySnapshot = redactor.hasSecrets
-        ? createSecretHistorySnapshot({ ...requestState, method, bodyType, pathVariableOverrides }, sourceDefaults, settings, redactor)
-        : createHistoryRequestSnapshot(method, url, preparedBody.headers, preparedBody.resolvedBody, bodyType,
-          preparedBody.resolvedFormData, preparedBody.resolvedBinaryFilePath, settings);
+      const { method, url, preparedBody, credentialHeaderNames, executedRequest, historySnapshot } = prepared;
 
       try {
         let response: Response | null = null;
@@ -369,10 +298,16 @@ export class RequestExecutor {
               ? 'Basic [secret]' : header.value,
           }));
 
+        const responseContentType = response.headers['content-type'] ?? response.headers['Content-Type'] ?? '';
+        const webviewResponse =
+          response.bodyBase64 && HttpService.isBinaryContentType(responseContentType)
+            ? { ...response, body: '' }
+            : response;
+
         this.host.postMessage({
           type: MessageType.ReceiveResponse,
           tabId,
-          response,
+          response: webviewResponse,
           resolvedUrl: redactor.mask(url),
           resolvedHeaders: redactor.map(resolvedHeaderPairs),
           scriptResults: redactor.map(scriptResults),

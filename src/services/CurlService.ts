@@ -65,8 +65,16 @@ export class CurlService {
   }
 
   static parseWithWarnings(curl: string): CurlParseResult {
-    const normalized = CurlService.normalizeCurl(curl);
-    const withoutCmd = normalized.replace(/^curl(?:\.exe)?\s+/i, '');
+    const trimmed = curl.trim();
+    if (!trimmed) {
+      throw new Error('Empty cURL command.');
+    }
+    const normalized = CurlService.normalizeCurl(trimmed);
+    const hasCurlPrefix = /^curl(?:\.exe)?(?:\s+|$)/i.test(normalized);
+    const withoutCmd = normalized.replace(/^curl(?:\.exe)?\s+/i, '').trim();
+    if (!withoutCmd || /^curl(?:\.exe)?$/i.test(normalized.trim())) {
+      throw new Error('No URL was found in the cURL command.');
+    }
     const tokenized = CurlService.tokenize(withoutCmd);
     const warnings = [...tokenized.warnings];
     const tokens = CurlService.expandCompactShortOptions(tokenized.tokens, warnings);
@@ -271,6 +279,9 @@ export class CurlService {
         url = parsed.origin + parsed.pathname;
       }
     } catch {
+      if (!hasCurlPrefix && (!url || !/^(?:https?|wss?):\/\//i.test(url))) {
+        throw new Error('Input does not look like a cURL command or HTTP URL.');
+      }
       if (!url) {
         warnings.push('No URL was found in the cURL command.');
       }
@@ -423,7 +434,7 @@ export class CurlService {
     }
 
     if (req.bodyType === 'formdata' && req.formData && req.formData.length > 0) {
-      for (const field of req.formData.filter((field) => field.enabled && field.key)) {
+      for (const field of req.formData.filter((field) => field.enabled !== false && field.key)) {
         if (field.type === 'file') {
           const filePath = CurlService.escapeFormFilePath(field.value);
           parts.push(`-F '${CurlService.shellEscape(field.key)}=@${CurlService.shellEscape(filePath)}'`);
@@ -711,7 +722,103 @@ export class CurlService {
     if (isCmd) {
       return CurlService.normalizeCmd(trimmed);
     }
-    return trimmed.replace(/\\\s*\r?\n/g, ' ');
+    const isPowerShell = /`\s*\r?\n/.test(trimmed) || /`["'`]/.test(trimmed);
+    if (isPowerShell) {
+      return CurlService.normalizePowerShell(trimmed);
+    }
+    return CurlService.normalizeBash(trimmed);
+  }
+
+  private static normalizeBash(raw: string): string {
+    let out = '';
+    let inSingle = false;
+    let index = 0;
+    while (index < raw.length) {
+      const ch = raw[index];
+      if (ch === "'" && (index === 0 || inSingle || raw[index - 1] !== '\\')) {
+        inSingle = !inSingle;
+        out += ch;
+        index++;
+        continue;
+      }
+      if (!inSingle && ch === '\\') {
+        const rest = raw.slice(index);
+        const match = rest.match(/^\\[ \t]*\r?\n[ \t]*/);
+        if (match) {
+          out += ' ';
+          index += match[0].length;
+          continue;
+        }
+      }
+      out += ch;
+      index++;
+    }
+    return out;
+  }
+
+  private static normalizePowerShell(raw: string): string {
+    let out = '';
+    let inSingle = false;
+    let inDouble = false;
+    let index = 0;
+    while (index < raw.length) {
+      const ch = raw[index];
+      if (ch === "'" && !inDouble) {
+        if (inSingle && raw[index + 1] === "'") {
+          out += "'\\''";
+          index += 2;
+          continue;
+        }
+        inSingle = !inSingle;
+        out += ch;
+        index++;
+        continue;
+      }
+      if (ch === '"' && !inSingle) {
+        inDouble = !inDouble;
+        out += ch;
+        index++;
+        continue;
+      }
+      if (!inSingle && ch === '`') {
+        const rest = raw.slice(index);
+        const contMatch = rest.match(/^`[ \t]*\r?\n[ \t]*/);
+        if (contMatch) {
+          out += ' ';
+          index += contMatch[0].length;
+          continue;
+        }
+        const next = raw[index + 1];
+        if (next === '"' || next === '`') {
+          out += '\\' + next;
+          index += 2;
+          continue;
+        }
+        if (next === 'n' && inDouble) {
+          out += '\n';
+          index += 2;
+          continue;
+        }
+        if (next === 'r' && inDouble) {
+          out += '\r';
+          index += 2;
+          continue;
+        }
+        if (next === 't' && inDouble) {
+          out += '\t';
+          index += 2;
+          continue;
+        }
+        if (next !== undefined) {
+          out += next;
+          index += 2;
+          continue;
+        }
+      }
+      out += ch;
+      index++;
+    }
+    return out;
   }
 
   private static normalizeCmd(raw: string): string {
@@ -785,7 +892,7 @@ export class CurlService {
         inDouble = !inDouble;
         continue;
       }
-      if ((char === ' ' || char === '\t') && !inSingle && !inDouble) {
+      if ((char === ' ' || char === '\t' || char === '\r' || char === '\n') && !inSingle && !inDouble) {
         if (current) {
           tokens.push(current);
           current = '';

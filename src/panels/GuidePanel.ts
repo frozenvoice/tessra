@@ -1,4 +1,5 @@
-﻿import * as vscode from 'vscode';
+﻿import * as crypto from 'crypto';
+import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
 import { LocalizationService } from '../services/LocalizationService';
@@ -215,13 +216,15 @@ export class GuidePanel {
   private getHtml(markdown: string): string {
     const body = this.renderMarkdown(markdown);
     const language = LocalizationService.getDisplayLanguage();
+    const nonce = crypto.randomBytes(24).toString('base64url');
     return /*html*/ `<!DOCTYPE html>
 <html lang="${this.esc(language)}">
 <head>
 <meta charset="UTF-8"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; img-src data:;"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
 <title>${this.esc(LocalizationService.t('guide.title'))}</title>
-<style>
+<style nonce="${nonce}">
 *{margin:0;padding:0;box-sizing:border-box}
 body{font-family:var(--vscode-font-family);font-size:13px;color:var(--vscode-foreground);background:var(--vscode-editor-background);padding:20px 32px 60px;line-height:1.7;max-width:820px;margin:0 auto}
 h1{font-size:24px;margin:0 0 8px;padding-bottom:8px;border-bottom:1px solid var(--vscode-panel-border,#444)}

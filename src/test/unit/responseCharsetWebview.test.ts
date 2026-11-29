@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import * as vm from 'vm';
 import { getRequestPanelResponseClientScript } from '../../panels/requestPanel/requestPanelResponseClientScript';
 import { getRequestPanelRunnerClientScript } from '../../panels/requestPanel/requestPanelRunnerClientScript';
+import { TessraClientRuntime } from '../../webview/requestPanelClientEntry';
 
 function warningContext(): vm.Context {
   const strings: Record<string, string> = {
@@ -10,6 +11,7 @@ function warningContext(): vm.Context {
     'webview.responseOriginalBytesPreserved': 'Original bytes are preserved when saving.',
   };
   const context = vm.createContext({
+    TessraClientRuntime,
     tr: (key: string) => strings[key] || key,
     tf: (key: string, args: Record<string, unknown>) => (strings[key] || key).replace(/\{(\w+)\}/g, (_, name) => String(args[name])),
     escapeHtml: (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'),

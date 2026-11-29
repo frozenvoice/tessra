@@ -1,3 +1,4 @@
+import * as path from 'path';
 import { AuthConfig, CodegenTarget, FormDataField, KeyValue, RequestBodyType } from '../models/types';
 import { buildUrl, coalesceQueryParams } from '../panels/requestPanel/requestUtils';
 import { AuthService } from './AuthService';
@@ -24,6 +25,12 @@ export class CodegenService {
         return this.generateAxios(request);
       case 'java':
         return this.generateJava(request);
+      case 'python':
+        return this.generatePython(request);
+      case 'go':
+        return this.generateGo(request);
+      case 'powershell':
+        return this.generatePowerShell(request);
       case 'curl':
       default:
         throw new Error('Unsupported code generation target.');
@@ -47,7 +54,9 @@ export class CodegenService {
       lines.push(``);
       lines.push(`const form = new FormData();`);
       for (const field of prepared.formData) {
+        this.validateMultipartHeaderToken('field name', field.key);
         if (field.type === 'file') {
+          this.validateMultipartHeaderToken('filename', path.basename(field.value));
           lines.push(
             `form.append(${JSON.stringify(field.key)}, new Blob([fs.readFileSync(${JSON.stringify(field.value)})]), path.basename(${JSON.stringify(field.value)}));`
           );
@@ -61,10 +70,10 @@ export class CodegenService {
     lines.push(`fetch(${JSON.stringify(prepared.url)}, {`);
     lines.push(`  method: ${JSON.stringify(prepared.method)},`);
     if (prepared.headers.length > 0) {
-      // FormData가 boundary를 직접 계산하도록 Content-Type만 생략한다.
+      // FormData가 boundary와 Content-Length를 직접 계산하도록 해당 헤더만 생략한다.
       // 인증 및 사용자 지정 헤더까지 제거하면 생성 코드가 원본 요청과 달라진다.
       const headers = hasFormData
-        ? prepared.headers.filter((header) => header.key.toLowerCase() !== 'content-type')
+        ? this.stripAutoMultipartHeaders(prepared.headers)
         : prepared.headers;
       if (headers.length > 0) {
         lines.push(`  headers: ${JSON.stringify(this.toHeaderObject(headers), null, 2).replace(/\n/g, '\n  ')},`);
@@ -102,7 +111,9 @@ export class CodegenService {
       lines.push(``);
       lines.push(`const form = new FormData();`);
       for (const field of prepared.formData) {
+        this.validateMultipartHeaderToken('field name', field.key);
         if (field.type === 'file') {
+          this.validateMultipartHeaderToken('filename', path.basename(field.value));
           lines.push(`form.append(${JSON.stringify(field.key)}, fs.createReadStream(${JSON.stringify(field.value)}));`);
         } else {
           lines.push(`form.append(${JSON.stringify(field.key)}, ${JSON.stringify(field.value)});`);
@@ -117,9 +128,11 @@ export class CodegenService {
     lines.push(`  method: ${JSON.stringify(prepared.method.toLowerCase())},`);
     lines.push(`  url: ${JSON.stringify(prepared.url)},`);
     if (hasFormData) {
+      // form.getHeaders()의 boundary가 덮어써지지 않도록 Content-Type/Content-Length를 제외한다.
+      const extraHeaders = this.stripAutoMultipartHeaders(prepared.headers);
       lines.push(`  headers: {`);
       lines.push(`    ...form.getHeaders(),`);
-      for (const [key, value] of Object.entries(this.toHeaderObject(prepared.headers))) {
+      for (const [key, value] of Object.entries(this.toHeaderObject(extraHeaders))) {
         lines.push(`    ${JSON.stringify(key)}: ${JSON.stringify(value)},`);
       }
       lines.push(`  },`);
@@ -144,7 +157,10 @@ export class CodegenService {
 
   private static generateJava(request: CodegenRequest): string {
     const prepared = this.prepareRequest(request);
-    const headerLines = prepared.headers
+    const filteredHeaders = prepared.bodyType === 'formdata'
+      ? this.stripAutoMultipartHeaders(prepared.headers)
+      : prepared.headers;
+    const headerLines = filteredHeaders
       .map((header) => `        connection.setRequestProperty(${JSON.stringify(header.key)}, ${JSON.stringify(header.value)});`)
       .join('\n');
     const bodyWrite = this.generateJavaBodyWriter(prepared);
@@ -208,15 +224,21 @@ export class CodegenService {
         `        try (OutputStream os = connection.getOutputStream()) {`,
       ];
       for (const field of request.formData) {
+        this.validateMultipartHeaderToken('field name', field.key);
+        const escapedKey = this.escapeMultipartQuotedParam(field.key);
         if (field.type === 'file') {
+          this.validateMultipartHeaderToken('filename', path.basename(field.value));
           lines.push(
-            `            os.write(("--" + boundary + "\\r\\nContent-Disposition: form-data; name=\\"" + ${JSON.stringify(field.key)} + "\\"; filename=\\"" + Path.of(${JSON.stringify(field.value)}).getFileName().toString() + "\\"\\r\\n\\r\\n").getBytes(StandardCharsets.UTF_8));`
+            `            String fileName = Path.of(${JSON.stringify(field.value)}).getFileName().toString().replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");`
+          );
+          lines.push(
+            `            os.write(("--" + boundary + "\\r\\nContent-Disposition: form-data; name=\\"" + ${JSON.stringify(escapedKey)} + "\\"; filename=\\"" + fileName + "\\"\\r\\n\\r\\n").getBytes(StandardCharsets.UTF_8));`
           );
           lines.push(`            os.write(Files.readAllBytes(Path.of(${JSON.stringify(field.value)})));`);
           lines.push(`            os.write("\\r\\n".getBytes(StandardCharsets.UTF_8));`);
         } else {
           lines.push(
-            `            os.write(("--" + boundary + "\\r\\nContent-Disposition: form-data; name=\\"" + ${JSON.stringify(field.key)} + "\\"\\r\\n\\r\\n" + ${JSON.stringify(field.value)} + "\\r\\n").getBytes(StandardCharsets.UTF_8));`
+            `            os.write(("--" + boundary + "\\r\\nContent-Disposition: form-data; name=\\"" + ${JSON.stringify(escapedKey)} + "\\"\\r\\n\\r\\n" + ${JSON.stringify(field.value)} + "\\r\\n").getBytes(StandardCharsets.UTF_8));`
           );
         }
       }
@@ -252,11 +274,310 @@ export class CodegenService {
     };
   }
 
+  private static stripAutoMultipartHeaders(headers: KeyValue[]): KeyValue[] {
+    return headers.filter((header) => {
+      const lower = header.key.toLowerCase();
+      return lower !== 'content-type' && lower !== 'content-length';
+    });
+  }
+
+  private static validateMultipartHeaderToken(label: string, value: string): void {
+    if (/[\x00-\x1F\x7F]/.test(value)) {
+      throw new Error(`Invalid form-data ${label}: control characters including CR/LF are not allowed.`);
+    }
+  }
+
+  private static escapeMultipartQuotedParam(value: string): string {
+    return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  }
+
+  private static generatePython(request: CodegenRequest): string {
+    const prepared = this.prepareRequest(request);
+    const hasFormData = prepared.bodyType === 'formdata';
+    const hasBinary = prepared.bodyType === 'binary';
+    const hasFiles = hasFormData && prepared.formData.some((field) => field.type === 'file');
+    const headers = hasFormData ? this.stripAutoMultipartHeaders(prepared.headers) : prepared.headers;
+
+    const lines: string[] = [];
+    if (hasFiles) {
+      lines.push('from contextlib import ExitStack');
+      lines.push('import os');
+    }
+    lines.push('import requests');
+    lines.push('');
+    lines.push(`url = ${this.pyString(prepared.url)}`);
+    lines.push(`method = ${this.pyString(prepared.method)}`);
+
+    if (headers.length > 0) {
+      lines.push('headers = {');
+      for (const [k, v] of Object.entries(this.toHeaderObject(headers))) {
+        lines.push(`    ${this.pyString(k)}: ${this.pyString(v)},`);
+      }
+      lines.push('}');
+    }
+
+    if (hasFormData) {
+      lines.push('');
+      if (hasFiles) {
+        lines.push('with ExitStack() as stack:');
+        lines.push('    files = [');
+        for (const field of prepared.formData) {
+          this.validateMultipartHeaderToken('field name', field.key);
+          if (field.type === 'file') {
+            this.validateMultipartHeaderToken('filename', path.basename(field.value));
+            lines.push(
+              `        (${this.pyString(field.key)}, (os.path.basename(${this.pyString(field.value)}), stack.enter_context(open(${this.pyString(field.value)}, "rb")), "application/octet-stream")),`
+            );
+          } else {
+            lines.push(`        (${this.pyString(field.key)}, (None, ${this.pyString(field.value)})),`);
+          }
+        }
+        lines.push('    ]');
+        lines.push(
+          `    response = requests.request(method, url${headers.length > 0 ? ', headers=headers' : ''}, files=files)`
+        );
+      } else {
+        lines.push('files = [');
+        for (const field of prepared.formData) {
+          this.validateMultipartHeaderToken('field name', field.key);
+          lines.push(`    (${this.pyString(field.key)}, (None, ${this.pyString(field.value)})),`);
+        }
+        lines.push(']');
+        lines.push(
+          `response = requests.request(method, url${headers.length > 0 ? ', headers=headers' : ''}, files=files)`
+        );
+      }
+    } else if (hasBinary) {
+      lines.push('');
+      lines.push(`with open(${this.pyString(prepared.binaryFilePath)}, "rb") as body_file:`);
+      lines.push('    payload = body_file.read()');
+      lines.push(
+        `response = requests.request(method, url${headers.length > 0 ? ', headers=headers' : ''}, data=payload)`
+      );
+    } else if (prepared.bodyType !== 'none') {
+      lines.push('');
+      lines.push(`payload = ${this.pyString(prepared.body)}.encode("utf-8")`);
+      lines.push(
+        `response = requests.request(method, url${headers.length > 0 ? ', headers=headers' : ''}, data=payload)`
+      );
+    } else {
+      lines.push('');
+      lines.push(`response = requests.request(method, url${headers.length > 0 ? ', headers=headers' : ''})`);
+    }
+
+    lines.push('print(response.status_code)');
+    lines.push('print(response.text)');
+    return lines.join('\n');
+  }
+
+  private static generateGo(request: CodegenRequest): string {
+    const prepared = this.prepareRequest(request);
+    const hasFormData = prepared.bodyType === 'formdata';
+    const hasBinary = prepared.bodyType === 'binary';
+    const hasTextBody = !hasFormData && !hasBinary && prepared.bodyType !== 'none';
+    const hasFormFiles = hasFormData && prepared.formData.some((field) => field.type === 'file');
+    const headers = hasFormData ? this.stripAutoMultipartHeaders(prepared.headers) : prepared.headers;
+
+    const imports = new Set<string>(['fmt', 'io', 'net/http']);
+    if (hasFormData) {
+      imports.add('bytes');
+      imports.add('mime/multipart');
+      if (hasFormFiles) {
+        imports.add('os');
+        imports.add('path/filepath');
+      }
+    } else if (hasBinary) {
+      imports.add('bytes');
+      imports.add('os');
+    } else if (hasTextBody) {
+      imports.add('strings');
+    }
+
+    const lines: string[] = [
+      'package main',
+      '',
+      'import (',
+      ...Array.from(imports).sort().map((pkg) => `	"${pkg}"`),
+      ')',
+      '',
+      'func main() {',
+    ];
+
+    let bodyExpr = 'nil';
+    if (hasFormData) {
+      lines.push('	var bodyBuf bytes.Buffer');
+      lines.push('	writer := multipart.NewWriter(&bodyBuf)');
+      for (const field of prepared.formData) {
+        this.validateMultipartHeaderToken('field name', field.key);
+        if (field.type === 'file') {
+          this.validateMultipartHeaderToken('filename', path.basename(field.value));
+          lines.push('	if err := func() error {');
+          lines.push(`		f, err := os.Open(${JSON.stringify(field.value)})`);
+          lines.push('		if err != nil {');
+          lines.push('			return err');
+          lines.push('		}');
+          lines.push('		defer f.Close()');
+          lines.push(`		part, err := writer.CreateFormFile(${JSON.stringify(field.key)}, filepath.Base(${JSON.stringify(field.value)}))`);
+          lines.push('		if err != nil {');
+          lines.push('			return err');
+          lines.push('		}');
+          lines.push('		_, err = io.Copy(part, f)');
+          lines.push('		return err');
+          lines.push('	}(); err != nil {');
+          lines.push('		panic(err)');
+          lines.push('	}');
+        } else {
+          lines.push(`	if err := writer.WriteField(${JSON.stringify(field.key)}, ${JSON.stringify(field.value)}); err != nil {`);
+          lines.push('		panic(err)');
+          lines.push('	}');
+        }
+      }
+      lines.push('	if err := writer.Close(); err != nil {');
+      lines.push('		panic(err)');
+      lines.push('	}');
+      bodyExpr = '&bodyBuf';
+    } else if (hasBinary) {
+      lines.push(`	bodyBytes, err := os.ReadFile(${JSON.stringify(prepared.binaryFilePath)})`);
+      lines.push('	if err != nil {');
+      lines.push('		panic(err)');
+      lines.push('	}');
+      bodyExpr = 'bytes.NewReader(bodyBytes)';
+    } else if (hasTextBody) {
+      lines.push(`	bodyReader := strings.NewReader(${JSON.stringify(prepared.body)})`);
+      bodyExpr = 'bodyReader';
+    }
+
+    lines.push(`	req, err := http.NewRequest(${JSON.stringify(prepared.method)}, ${JSON.stringify(prepared.url)}, ${bodyExpr})`);
+    lines.push('	if err != nil {');
+    lines.push('		panic(err)');
+    lines.push('	}');
+    if (hasFormData) {
+      lines.push('	req.Header.Set("Content-Type", writer.FormDataContentType())');
+    }
+    for (const [k, v] of Object.entries(this.toHeaderObject(headers))) {
+      lines.push(`	req.Header.Set(${JSON.stringify(k)}, ${JSON.stringify(v)})`);
+    }
+    lines.push('');
+    lines.push('	resp, err := http.DefaultClient.Do(req)');
+    lines.push('	if err != nil {');
+    lines.push('		panic(err)');
+    lines.push('	}');
+    lines.push('	defer resp.Body.Close()');
+    lines.push('');
+    lines.push('	respBody, err := io.ReadAll(resp.Body)');
+    lines.push('	if err != nil {');
+    lines.push('		panic(err)');
+    lines.push('	}');
+    lines.push('	fmt.Println(resp.StatusCode)');
+    lines.push('	fmt.Println(string(respBody))');
+    lines.push('}');
+    return lines.join('\n');
+  }
+
+  private static generatePowerShell(request: CodegenRequest): string {
+    const prepared = this.prepareRequest(request);
+    const hasFormData = prepared.bodyType === 'formdata';
+    const hasBinary = prepared.bodyType === 'binary';
+
+    if (hasFormData) {
+      const headers = this.stripAutoMultipartHeaders(prepared.headers);
+      const lines: string[] = [
+        'Add-Type -AssemblyName System.Net.Http',
+        '$client = New-Object System.Net.Http.HttpClient',
+        `$method = New-Object System.Net.Http.HttpMethod(${this.psString(prepared.method)})`,
+        `$requestMessage = New-Object System.Net.Http.HttpRequestMessage($method, ${this.psString(prepared.url)})`,
+        '$multipart = New-Object System.Net.Http.MultipartFormDataContent',
+      ];
+      for (const [k, v] of Object.entries(this.toHeaderObject(headers))) {
+        lines.push(`[void]$requestMessage.Headers.TryAddWithoutValidation(${this.psString(k)}, ${this.psString(v)})`);
+      }
+      prepared.formData.forEach((field, idx) => {
+        this.validateMultipartHeaderToken('field name', field.key);
+        if (field.type === 'file') {
+          this.validateMultipartHeaderToken('filename', path.basename(field.value));
+          lines.push(`$filePath${idx} = ${this.psString(field.value)}`);
+          lines.push(`$fileBytes${idx} = [System.IO.File]::ReadAllBytes($filePath${idx})`);
+          lines.push(`$fileContent${idx} = New-Object System.Net.Http.ByteArrayContent -ArgumentList (,$fileBytes${idx})`);
+          lines.push(`$multipart.Add($fileContent${idx}, ${this.psString(field.key)}, [System.IO.Path]::GetFileName($filePath${idx}))`);
+        } else {
+          lines.push(`$textContent${idx} = New-Object System.Net.Http.StringContent(${this.psString(field.value)}, [System.Text.Encoding]::UTF8)`);
+          lines.push(`$multipart.Add($textContent${idx}, ${this.psString(field.key)})`);
+        }
+      });
+      lines.push('$requestMessage.Content = $multipart');
+      lines.push('try {');
+      lines.push('  $response = $client.SendAsync($requestMessage).GetAwaiter().GetResult()');
+      lines.push('  $responseBody = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()');
+      lines.push('  Write-Output ([int]$response.StatusCode)');
+      lines.push('  Write-Output $responseBody');
+      lines.push('} finally {');
+      lines.push('  $multipart.Dispose()');
+      lines.push('  $requestMessage.Dispose()');
+      lines.push('  $client.Dispose()');
+      lines.push('}');
+      return lines.join('\n');
+    }
+
+    const headerMap = this.toHeaderObject(prepared.headers);
+    let contentType: string | undefined;
+    const filteredHeaders: Array<[string, string]> = [];
+    for (const [k, v] of Object.entries(headerMap)) {
+      if (k.toLowerCase() === 'content-type') {
+        contentType = v;
+      } else {
+        filteredHeaders.push([k, v]);
+      }
+    }
+
+    const lines: string[] = [];
+    if (filteredHeaders.length > 0) {
+      lines.push('$headers = @{');
+      for (const [k, v] of filteredHeaders) {
+        lines.push(`  ${this.psString(k)} = ${this.psString(v)}`);
+      }
+      lines.push('}');
+    }
+    lines.push('$params = @{');
+    lines.push(`  Uri = ${this.psString(prepared.url)}`);
+    lines.push(`  Method = ${this.psString(prepared.method)}`);
+    if (filteredHeaders.length > 0) {
+      lines.push('  Headers = $headers');
+    }
+    if (contentType !== undefined) {
+      lines.push(`  ContentType = ${this.psString(contentType)}`);
+    }
+    if (hasBinary) {
+      lines.push(`  InFile = ${this.psString(prepared.binaryFilePath)}`);
+    } else if (prepared.bodyType !== 'none') {
+      lines.push(`  Body = ([System.Text.Encoding]::UTF8.GetBytes(${this.psString(prepared.body)}))`);
+    }
+    lines.push('}');
+    lines.push('$response = Invoke-RestMethod @params');
+    lines.push('$response');
+    return lines.join('\n');
+  }
+
+  private static pyString(value: string): string {
+    return JSON.stringify(value)
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
+  }
+
+  private static psString(value: string): string {
+    const escaped = String(value)
+      .replace(/`/g, '``')
+      .replace(/"/g, '`"')
+      .replace(/\$/g, '`$$')
+      .replace(/\r/g, '`r')
+      .replace(/\n/g, '`n')
+      .replace(/\t/g, '`t');
+    return `"${escaped}"`;
+  }
+
   private static toHeaderObject(headers: KeyValue[]): Record<string, string> {
     return headers.reduce<Record<string, string>>((acc, header) => {
       acc[header.key] = header.value;
       return acc;
     }, {});
   }
-
 }

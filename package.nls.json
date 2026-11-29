@@ -43,6 +43,7 @@
   "command.defaultHeaders": "Default Headers",
   "command.importData": "Tessra: Import...",
   "command.importCurl": "Tessra: Import cURL",
+  "command.importCurlFromClipboard": "Tessra: Import cURL from Clipboard",
   "command.importCollection": "Tessra: Import Collection",
   "command.importOpenApi": "Tessra: Import OpenAPI",
   "command.importEnvironment": "Tessra: Import Environment",

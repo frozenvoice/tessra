@@ -43,6 +43,7 @@
   "command.defaultHeaders": "기본 헤더",
   "command.importData": "Tessra: 가져오기...",
   "command.importCurl": "Tessra: cURL 가져오기",
+  "command.importCurlFromClipboard": "Tessra: 클립보드에서 cURL 가져오기",
   "command.importCollection": "Tessra: 컬렉션 가져오기",
   "command.importOpenApi": "Tessra: OpenAPI 가져오기",
   "command.importEnvironment": "Tessra: 환경 가져오기",

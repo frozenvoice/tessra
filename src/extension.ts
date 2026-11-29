@@ -50,11 +50,11 @@ export function activate(context: vscode.ExtensionContext) {
     compareAndSave: (scope, before, after) => storage.compareAndSaveScopedVariables(scope, before, after),
   });
   if (storage.didMigrateLegacyStorage()) {
-    vscode.window.showInformationMessage('Migrated existing Arc Client data into Tessra.');
+    vscode.window.showInformationMessage(t('info.legacyArcMigrated'));
   }
   const legacyMigrationError = storage.getLegacyMigrationError();
   if (legacyMigrationError) {
-    vscode.window.showErrorMessage(`Failed to migrate existing Arc Client data into Tessra: ${legacyMigrationError}`);
+    vscode.window.showErrorMessage(t('error.legacyArcMigrationFailed', { message: legacyMigrationError }));
   }
   const collectionProvider = new CollectionTreeProvider(storage);
   const historyProvider = new HistoryTreeProvider(storage);
@@ -77,10 +77,7 @@ export function activate(context: vscode.ExtensionContext) {
     const filter = collectionProvider.filterText.trim();
     const parts: string[] = [];
     if (total > 0) { parts.push(filter ? `${visible}/${total}` : String(total)); }
-    if (filter) { parts.push(filter); }
-    collectionTreeView.description = parts.length > 0 ? parts.join(' | ') : undefined;
-    collectionTreeView.description = parts.length > 0 ? parts.join(' | ') : undefined;
-    collectionTreeView.description = parts.length > 0 ? parts.join(' | ') : undefined;
+    if (filter) { parts.push(filter); }    collectionTreeView.description = parts.length > 0 ? parts.join(' | ') : undefined;
   }
 
   function updateHistoryDescription(counts = historyProvider.getCounts()): void {
@@ -202,8 +199,11 @@ export function activate(context: vscode.ExtensionContext) {
     for (const uri of uris) {
       try {
         const raw = await vscode.workspace.fs.readFile(uri);
-        const data = JSON.parse(Buffer.from(raw).toString('utf-8'));
-        const items = Array.isArray(data) ? data : [data];
+        const items = ImportExportService.parseStructuredDocuments(
+          Buffer.from(raw).toString('utf-8'),
+          uri.fsPath,
+          options.openApiOnly === true
+        );
 
         for (const item of items) {
           if (ImportExportService.isOpenApiDocument(item)) {
@@ -395,6 +395,7 @@ export function activate(context: vscode.ExtensionContext) {
       [
         { label: t('picker.importCollection'), command: 'tessra.importCollection' },
         { label: t('picker.importCurl'), command: 'tessra.importCurl' },
+        { label: t('picker.importCurlFromClipboard'), command: 'tessra.importCurlFromClipboard' },
         { label: t('picker.importOpenApi'), command: 'tessra.importOpenApi' },
         { label: t('picker.importWorkspaceBackup'), command: 'tessra.importWorkspaceBackup' },
       ],
@@ -403,6 +404,23 @@ export function activate(context: vscode.ExtensionContext) {
     if (!selected) { return; }
 
     await vscode.commands.executeCommand(selected.command);
+  }
+
+  function parseAndOpenCurl(input: string): void {
+    try {
+      const result = CurlService.parseWithWarnings(input);
+      const req = result.request;
+      RequestPanel.show(context.extensionUri);
+      RequestPanel.currentPanel?.loadRequest(req);
+      if (result.warnings.length > 0) {
+        vscode.window.showWarningMessage(t('warn.importCurlWarnings', {
+          count: result.warnings.length,
+          warnings: result.warnings.slice(0, 4).join('; '),
+        }));
+      }
+    } catch (err: unknown) {
+      vscode.window.showErrorMessage(t('error.parseCurl', { message: err instanceof Error ? err.message : String(err) }));
+    }
   }
 
   function isCollectionExportNode(value: unknown): value is Extract<CollectionNode, { kind: 'collection' }> {
@@ -552,6 +570,14 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
+    vscode.commands.registerCommand('tessra.importCurlFromClipboard', async () => {
+      const input = await vscode.env.clipboard.readText();
+      if (!input || !input.trim()) {
+        vscode.window.showErrorMessage(t('error.clipboardCurlEmpty'));
+        return;
+      }
+      parseAndOpenCurl(input);
+    }),
     vscode.commands.registerCommand('tessra.importCurl', async () => {
       const input = await vscode.window.showInputBox({
         prompt: t('input.importCurl.prompt'),
@@ -559,21 +585,7 @@ export function activate(context: vscode.ExtensionContext) {
         ignoreFocusOut: true,
       });
       if (!input) { return; }
-
-      try {
-        const result = CurlService.parseWithWarnings(input);
-        const req = result.request;
-        RequestPanel.show(context.extensionUri);
-        RequestPanel.currentPanel?.loadRequest(req);
-        if (result.warnings.length > 0) {
-          vscode.window.showWarningMessage(t('warn.importCurlWarnings', {
-            count: result.warnings.length,
-            warnings: result.warnings.slice(0, 4).join('; '),
-          }));
-        }
-      } catch (err: unknown) {
-        vscode.window.showErrorMessage(t('error.parseCurl', { message: err instanceof Error ? err.message : String(err) }));
-      }
+      parseAndOpenCurl(input);
     })
   );
 
@@ -608,7 +620,11 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('tessra.importOpenApi', async () => {
       const uris = await vscode.window.showOpenDialog({
         canSelectMany: true,
-        filters: { 'OpenAPI JSON': ['json'] },
+        filters: {
+          [t('dialog.filterOpenApiFiles')]: ['json', 'yaml', 'yml'],
+          [t('dialog.filterJsonFiles')]: ['json'],
+          [t('dialog.filterYamlFiles')]: ['yaml', 'yml'],
+        },
         openLabel: t('action.import'),
       });
       if (!uris || uris.length === 0) { return; }
@@ -1059,12 +1075,117 @@ export function activate(context: vscode.ExtensionContext) {
           description: t('picker.createWorkspaceProfileDescription'),
           profileName: '__create__',
         },
+        ...(existingCustomProfiles.length > 0
+          ? [
+              {
+                label: t('picker.renameWorkspaceProfile'),
+                description: t('picker.renameWorkspaceProfileDescription'),
+                profileName: '__rename__',
+              },
+              {
+                label: t('picker.deleteWorkspaceProfile'),
+                description: t('picker.deleteWorkspaceProfileDescription'),
+                profileName: '__delete__',
+              },
+            ]
+          : []),
       ];
 
       const selected = await vscode.window.showQuickPick(picks, {
         placeHolder: t('picker.selectWorkspaceProfile'),
       });
       if (!selected) { return; }
+
+      if (selected.profileName === '__rename__') {
+        const target = await vscode.window.showQuickPick(
+          existingCustomProfiles.map((profileName) => ({
+            label: profileName,
+            description: profileName === current ? t('picker.current') : undefined,
+          })),
+          { placeHolder: t('picker.selectProfileToRename') }
+        );
+        if (!target) { return; }
+
+        const enteredNewName = await vscode.window.showInputBox({
+          prompt: t('input.renameWorkspaceProfile.prompt', { profile: target.label }),
+          placeHolder: t('input.workspaceProfile.placeholder'),
+          ignoreFocusOut: true,
+          value: target.label,
+          validateInput: (val) => {
+            try {
+              const normalized = StorageService.validateWorkspaceProfileName(val);
+              if (normalized !== target.label && existingProfiles.includes(normalized)) {
+                return t('error.workspaceProfileAlreadyExists', { profile: normalized });
+              }
+              return undefined;
+            } catch (err: unknown) {
+              return err instanceof Error ? err.message : String(err);
+            }
+          },
+        });
+        const trimmedNewName = String(enteredNewName || '').trim();
+        if (!trimmedNewName || trimmedNewName === target.label) { return; }
+
+        try {
+          if (target.label === current) {
+            await RequestPanel.flushCurrentPanelState();
+          }
+          const renamed = storage.renameWorkspaceProfile(target.label, trimmedNewName);
+          if (target.label === current) {
+            await vscode.workspace.getConfiguration('tessra').update(
+              'workspaceProfile',
+              renamed.newName,
+              vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0
+                ? vscode.ConfigurationTarget.Workspace
+                : vscode.ConfigurationTarget.Global
+            );
+          }
+          vscode.window.showInformationMessage(t('info.workspaceProfileRenamed', {
+            oldProfile: renamed.oldName,
+            newProfile: renamed.newName,
+          }));
+        } catch (err: unknown) {
+          vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+        }
+        return;
+      }
+
+      if (selected.profileName === '__delete__') {
+        const target = await vscode.window.showQuickPick(
+          existingCustomProfiles.map((profileName) => ({
+            label: profileName,
+            description: profileName === current ? t('picker.current') : undefined,
+            detail: profileName === current ? t('warn.cannotDeleteActiveProfile') : undefined,
+          })),
+          { placeHolder: t('picker.selectProfileToDelete') }
+        );
+        if (!target) { return; }
+        if (target.label === current) {
+          vscode.window.showWarningMessage(t('warn.cannotDeleteActiveProfile'));
+          return;
+        }
+
+        const confirmAction = t('action.delete');
+        const confirmation = await vscode.window.showWarningMessage(
+          t('confirm.deleteWorkspaceProfile', { profile: target.label }),
+          { modal: true },
+          confirmAction
+        );
+        if (confirmation !== confirmAction) { return; }
+
+        try {
+          const deleted = await storage.deleteWorkspaceProfile(
+            target.label,
+            (secretKey) => context.secrets.delete(secretKey)
+          );
+          vscode.window.showInformationMessage(t('info.workspaceProfileDeleted', {
+            profile: deleted.deletedName,
+          }));
+        } catch (err: unknown) {
+          vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+        }
+        return;
+      }
 
       let nextProfile = selected.profileName;
       let isCreatingNewProfile = false;

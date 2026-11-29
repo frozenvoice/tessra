@@ -12,6 +12,7 @@ import {
 } from '../models/types';
 import { buildUrl, coalesceQueryParams } from '../panels/requestPanel/requestUtils';
 import { importSecretVariables, isSecretId } from './secretVariables';
+import { YamlParserService } from './YamlParserService';
 
 interface PostmanAuthAttribute {
   key?: string;
@@ -87,6 +88,33 @@ export class ImportExportService {
       throw new Error('The selected JSON is not a Postman Environment document.');
     }
     return imported;
+  }
+
+  static parseStructuredDocuments(rawText: string, filePath?: string, allowYaml = false): unknown[] {
+    const trimmed = String(rawText || '').replace(/^\uFEFF/, '').trim();
+    if (!trimmed) {
+      throw new Error('Selected file is empty.');
+    }
+
+    const lowerPath = (filePath || '').toLowerCase();
+    const isYamlFile = lowerPath.endsWith('.yaml') || lowerPath.endsWith('.yml');
+    const looksLikeJson = trimmed.startsWith('{') || trimmed.startsWith('[');
+
+    if (isYamlFile || (allowYaml && !looksLikeJson)) {
+      const docs = YamlParserService.parseAll(trimmed);
+      const flat: unknown[] = [];
+      for (const doc of docs) {
+        if (Array.isArray(doc)) {
+          flat.push(...doc);
+        } else if (doc !== null && doc !== undefined) {
+          flat.push(doc);
+        }
+      }
+      return flat;
+    }
+
+    const parsed: unknown = JSON.parse(trimmed);
+    return Array.isArray(parsed) ? parsed : [parsed];
   }
 
   static importOpenApiDocuments(documents: unknown[]): PostmanImportResult {
@@ -657,25 +685,43 @@ export class ImportExportService {
   }
 
   private static resolveMaybeRef(document: PostmanValue, value: unknown): unknown {
-    const current = this.asObject(value);
-    if (!current || typeof current.$ref !== 'string' || !current.$ref.startsWith('#/')) {
-      return value;
-    }
-
-    const segments = current.$ref.slice(2).split('/');
-    let cursor: unknown = document;
-    for (const segment of segments) {
-      const decoded = segment.replace(/~1/g, '/').replace(/~0/g, '~');
-      if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) {
-        return value;
+    let resolved: unknown = value;
+    const seen = new Set<string>();
+    for (let hop = 0; hop < 5; hop++) {
+      const current = this.asObject(resolved);
+      if (!current || typeof current.$ref !== 'string' || !current.$ref.startsWith('#/')) {
+        return resolved;
       }
-      cursor = (cursor as PostmanValue)[decoded];
-    }
+      if (seen.has(current.$ref)) {
+        return resolved;
+      }
+      seen.add(current.$ref);
 
-    if (cursor && typeof cursor === 'object' && !Array.isArray(cursor)) {
-      return cursor;
+      const segments = current.$ref.slice(2).split('/');
+      let cursor: unknown = document;
+      for (const segment of segments) {
+        const decoded = segment.replace(/~1/g, '/').replace(/~0/g, '~');
+        if (
+          decoded === '__proto__'
+          || decoded === 'constructor'
+          || decoded === 'prototype'
+          || !cursor
+          || typeof cursor !== 'object'
+          || Array.isArray(cursor)
+          || !Object.prototype.hasOwnProperty.call(cursor, decoded)
+        ) {
+          return resolved;
+        }
+        cursor = (cursor as PostmanValue)[decoded];
+      }
+
+      if (cursor && typeof cursor === 'object' && !Array.isArray(cursor)) {
+        resolved = cursor;
+        continue;
+      }
+      return resolved;
     }
-    return value;
+    return resolved;
   }
 
   private static escapeXml(value: string): string {

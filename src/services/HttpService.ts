@@ -564,7 +564,7 @@ export class HttpService {
   }
 
   // 파일 타입이 의심되는 바이너리 응답만 base64로 원본 보존
-  private static isBinaryContentType(contentType: string): boolean {
+  public static isBinaryContentType(contentType: string): boolean {
     const mime = contentType.split(';')[0].trim().toLowerCase();
     if (!mime) { return false; }
     if (mime.startsWith('text/')) { return false; }

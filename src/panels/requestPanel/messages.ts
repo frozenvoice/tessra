@@ -19,6 +19,7 @@ export const INCOMING_WEBVIEW_MESSAGE_TYPES = new Set<string>([
   MessageType.StopCollectionRun,
   MessageType.StartCollectionRun,
   MessageType.RerunFailedCollection,
+  MessageType.ExportCollectionRunReport,
   MessageType.PickFile,
   MessageType.GenerateCode,
   MessageType.OpenDefaultHeaders,

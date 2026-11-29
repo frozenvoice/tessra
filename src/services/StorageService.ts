@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
-import { stringifySecretReferences } from './secretVariables';
+import { isSecretId, secretStorageKey, stringifySecretReferences } from './secretVariables';
 import {
   AuthConfig,
   Collection,
@@ -1369,5 +1369,232 @@ export class StorageService {
     this.ensureDir(profilePath);
     if (profileName !== StorageService.DEFAULT_PROFILE_NAME) { this.ensureProfileMeta(profilePath, profileName); }
     this.writeJsonFile(path.join(profilePath, 'tab-state.json'), { tabs, activeIndex, compareSettings });
+  }
+
+  static validateWorkspaceProfileName(name: string): string {
+    const trimmed = String(name ?? '').trim();
+    if (!trimmed) {
+      throw new Error('Workspace profile name cannot be empty.');
+    }
+    if (trimmed === StorageService.DEFAULT_PROFILE_NAME) {
+      throw new Error('Workspace profile name "default" is reserved.');
+    }
+    if (trimmed === '.' || trimmed === '..' || trimmed.startsWith('__')) {
+      throw new Error(`Invalid workspace profile name "${trimmed}".`);
+    }
+    if (trimmed.length > 128) {
+      throw new Error('Workspace profile name must be 128 characters or fewer.');
+    }
+    if (/[\u0000-\u001F\u007F\/\\]/.test(trimmed)) {
+      throw new Error('Workspace profile name contains invalid characters or path separators.');
+    }
+    return trimmed;
+  }
+
+  private findExistingProfilePath(profileName: string): string | null {
+    if (!profileName || profileName === StorageService.DEFAULT_PROFILE_NAME) {
+      return null;
+    }
+    const profilesRoot = path.resolve(this.rootStoragePath, StorageService.PROFILE_ROOT_DIR);
+    if (!fs.existsSync(profilesRoot)) {
+      return null;
+    }
+
+    const candidates = [
+      path.join(profilesRoot, this.toProfileDirectoryName(profileName)),
+      path.join(profilesRoot, this.toLegacyProfileDirectoryName(profileName)),
+    ];
+
+    for (const candidate of candidates) {
+      const resolved = path.resolve(candidate);
+      if (!resolved.startsWith(profilesRoot + path.sep) || !fs.existsSync(resolved)) {
+        continue;
+      }
+      const meta = this.readJson<{ name?: string } | null>(path.join(resolved, StorageService.PROFILE_META_FILE), null);
+      if (!meta?.name || meta.name === profileName) {
+        return resolved;
+      }
+    }
+
+    for (const entry of fs.readdirSync(profilesRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) { continue; }
+      const resolved = path.resolve(profilesRoot, entry.name);
+      if (!resolved.startsWith(profilesRoot + path.sep)) { continue; }
+      const meta = this.readJson<{ name?: string } | null>(path.join(resolved, StorageService.PROFILE_META_FILE), null);
+      if (meta?.name === profileName) {
+        return resolved;
+      }
+    }
+
+    return null;
+  }
+
+  private collectProfileSecretKeys(profilePath: string, profileId: string): string[] {
+    if (!isSecretId(profileId)) { return []; }
+    const keys: string[] = [];
+
+    const collectFromVariables = (environmentId: string | null, variables: unknown): void => {
+      if (!Array.isArray(variables)) { return; }
+      for (const entry of variables) {
+        if (!entry || typeof entry !== 'object') { continue; }
+        const variable = entry as KeyValue;
+        for (const ref of [variable.secretRef, variable.secretPendingRef]) {
+          if (ref && isSecretId(ref.id) && isSecretId(variable.id)) {
+            try {
+              keys.push(secretStorageKey({ profileName: '', profileId, environmentId }, variable, ref.id));
+            } catch {
+              // 손상된 ID 형식은 건너뛴다.
+            }
+          }
+        }
+      }
+    };
+
+    try {
+      const varsFile = path.join(profilePath, 'variables.json');
+      if (fs.existsSync(varsFile)) {
+        collectFromVariables(null, JSON.parse(fs.readFileSync(varsFile, 'utf-8')));
+      }
+    } catch {
+      // 손상된 JSON이 있어도 프로필 삭제/정리는 계속 진행한다.
+    }
+
+    try {
+      const envsFile = path.join(profilePath, 'environments.json');
+      if (fs.existsSync(envsFile)) {
+        const parsed: unknown = JSON.parse(fs.readFileSync(envsFile, 'utf-8'));
+        if (Array.isArray(parsed)) {
+          for (const envEntry of parsed) {
+            if (!envEntry || typeof envEntry !== 'object') { continue; }
+            const envObj = envEntry as { id?: unknown; variables?: unknown };
+            if (typeof envObj.id === 'string' && envObj.id) {
+              collectFromVariables(envObj.id, envObj.variables);
+            }
+          }
+        }
+      }
+    } catch {
+      // 손상된 JSON이 있어도 프로필 삭제/정리는 계속 진행한다.
+    }
+
+    return keys;
+  }
+
+  renameWorkspaceProfile(oldName: string, newName: string): { oldName: string; newName: string; oldPath: string; newPath: string } {
+    if (oldName === StorageService.DEFAULT_PROFILE_NAME) {
+      throw new Error('Cannot rename the default workspace profile.');
+    }
+    const validatedNewName = StorageService.validateWorkspaceProfileName(newName);
+    if (validatedNewName === oldName) {
+      throw new Error('New profile name must differ from the current name.');
+    }
+
+    const oldPath = this.findExistingProfilePath(oldName);
+    if (!oldPath) {
+      throw new Error(`Workspace profile "${oldName}" was not found.`);
+    }
+
+    const profilesRoot = path.resolve(this.rootStoragePath, StorageService.PROFILE_ROOT_DIR);
+    if (this.listProfiles().includes(validatedNewName)) {
+      throw new Error(`Workspace profile "${validatedNewName}" already exists.`);
+    }
+
+    const newPath = path.resolve(profilesRoot, this.toProfileDirectoryName(validatedNewName));
+    if (!newPath.startsWith(profilesRoot + path.sep)) {
+      throw new Error('Invalid target profile path.');
+    }
+    if (fs.existsSync(newPath) && path.resolve(oldPath) !== newPath) {
+      throw new Error(`Target directory for profile "${validatedNewName}" already exists.`);
+    }
+
+    const metaPathOld = path.join(oldPath, StorageService.PROFILE_META_FILE);
+    let existingMeta: { name?: string; id?: string } = {};
+    try {
+      if (fs.existsSync(metaPathOld)) {
+        const parsed: unknown = JSON.parse(fs.readFileSync(metaPathOld, 'utf-8'));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          existingMeta = parsed as { name?: string; id?: string };
+        }
+      }
+    } catch {
+      existingMeta = {};
+    }
+
+    this.ensureDir(profilesRoot);
+    if (path.resolve(oldPath) !== newPath) {
+      fs.renameSync(oldPath, newPath);
+    }
+
+    const nextMeta = {
+      ...existingMeta,
+      name: validatedNewName,
+      id: StorageService.isStableVariableId(existingMeta.id) ? existingMeta.id : randomUUID(),
+    };
+    const metaPathNew = path.join(newPath, StorageService.PROFILE_META_FILE);
+    this.corruptJsonWarnings.delete(metaPathOld);
+    this.corruptJsonWarnings.delete(metaPathNew);
+    this.writeJsonFile(metaPathNew, nextMeta);
+
+    return { oldName, newName: validatedNewName, oldPath, newPath };
+  }
+
+  async deleteWorkspaceProfile(
+    profileName: string,
+    deleteSecret?: (key: string) => PromiseLike<void>
+  ): Promise<{ deletedName: string; deletedSecretsCount: number }> {
+    if (profileName === StorageService.DEFAULT_PROFILE_NAME) {
+      throw new Error('Cannot delete the default workspace profile.');
+    }
+    if (profileName === this.getWorkspaceProfileName()) {
+      throw new Error('Cannot delete the currently active workspace profile. Switch to another profile first.');
+    }
+
+    const targetPath = this.findExistingProfilePath(profileName);
+    if (!targetPath) {
+      throw new Error(`Workspace profile "${profileName}" was not found.`);
+    }
+
+    const profilesRoot = path.resolve(this.rootStoragePath, StorageService.PROFILE_ROOT_DIR);
+    const resolvedTarget = path.resolve(targetPath);
+    if (!resolvedTarget.startsWith(profilesRoot + path.sep)) {
+      throw new Error('Refusing to delete directory outside workspace profiles storage.');
+    }
+
+    let deletedSecretsCount = 0;
+    if (deleteSecret) {
+      let profileId = '';
+      try {
+        const metaRaw = path.join(resolvedTarget, StorageService.PROFILE_META_FILE);
+        if (fs.existsSync(metaRaw)) {
+          const parsed = JSON.parse(fs.readFileSync(metaRaw, 'utf-8')) as { id?: unknown };
+          if (StorageService.isStableVariableId(parsed?.id)) {
+            profileId = parsed.id;
+          }
+        }
+      } catch {
+        profileId = '';
+      }
+
+      if (profileId) {
+        const secretKeys = this.collectProfileSecretKeys(resolvedTarget, profileId);
+        for (const secretKey of secretKeys) {
+          try {
+            await deleteSecret(secretKey);
+            deletedSecretsCount++;
+          } catch {
+            // 개별 키체인 항목 정리 실패가 프로필 삭제를 영구 차단하지 않도록 한다.
+          }
+        }
+      }
+    }
+
+    for (const warningPath of Array.from(this.corruptJsonWarnings)) {
+      if (warningPath.startsWith(resolvedTarget + path.sep)) {
+        this.corruptJsonWarnings.delete(warningPath);
+      }
+    }
+    fs.rmSync(resolvedTarget, { recursive: true, force: true });
+
+    return { deletedName: profileName, deletedSecretsCount };
   }
 }

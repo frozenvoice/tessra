@@ -1,0 +1,167 @@
+import * as assert from 'assert';
+import * as http from 'http';
+import * as vm from 'vm';
+import type { CollectionRunnerHost } from '../../panels/requestPanel/CollectionRunner';
+import { formatCollectionRunReportJson, formatCollectionRunReportMarkdown, redactRunnerReportUrl } from '../../panels/requestPanel/runnerReport';
+import { HttpService } from '../../services/HttpService';
+import { CollectionItem, KeyValue, MessageType, Request } from '../../models/types';
+import { getRequestPanelRunnerClientScript } from '../../panels/requestPanel/requestPanelRunnerClientScript';
+
+const Module = require('module');
+
+function loadCollectionRunner() {
+  const originalLoad = Module._load;
+  Module._load = function patchedLoad(request: string, parent: unknown, isMain: boolean) {
+    if (request === 'vscode') {
+      return {
+        workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
+        window: { showInformationMessage: () => undefined },
+      };
+    }
+    return originalLoad.apply(this, [request, parent, isMain]);
+  };
+  try {
+    delete require.cache[require.resolve('../../panels/requestPanel/CollectionRunner')];
+    return (require('../../panels/requestPanel/CollectionRunner') as typeof import('../../panels/requestPanel/CollectionRunner')).CollectionRunner;
+  } finally {
+    Module._load = originalLoad;
+  }
+}
+
+function makeRequest(id: string, name: string, url: string, testScript: string): Request {
+  return {
+    id,
+    name,
+    method: 'GET',
+    url,
+    headers: [],
+    params: [],
+    body: '',
+    bodyType: 'none',
+    auth: { type: 'none' },
+    scripts: { preRequest: '', test: testScript },
+  };
+}
+
+describe('Phase 4-3 Runner per-assertion details & JSON/Markdown export', () => {
+  it('redacts userinfo and secret query params in exported URLs without breaking variable tokens', () => {
+    assert.strictEqual(
+      redactRunnerReportUrl('https://alice:hunter2@api.example.com/v1/data?api_key=secret-123&page=2&token=tok_xyz'),
+      'https://[redacted]@api.example.com/v1/data?api_key=[redacted]&page=2&token=[redacted]'
+    );
+    assert.strictEqual(
+      redactRunnerReportUrl('https://api.example.com/v1/data?api_key={{API_KEY}}&limit=5'),
+      'https://api.example.com/v1/data?api_key={{API_KEY}}&limit=5'
+    );
+  });
+
+  it('captures per-assertion pass/fail results in RunCollectionProgress and generates redacted JSON/Markdown reports', async () => {
+    const CollectionRunner = loadCollectionRunner();
+    const server = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, path: req.url }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address() as { port: number };
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+
+    try {
+      const posted: Array<Record<string, unknown>> = [];
+      let vars: KeyValue[] = [];
+      const host: CollectionRunnerHost = {
+        captureExecutionContext: () => ({ profileName: 'default', profileId: 'default', environmentId: null, generation: 1 }),
+        isExecutionContextCurrent: () => true,
+        postMessage: (msg) => posted.push(msg as Record<string, unknown>),
+        getActiveVariables: () => vars,
+        getDefaultHeaders: () => [],
+        getAllowInsecureCertificates: () => false,
+        getScriptTimeoutMs: () => 2000,
+        saveEnvironmentChanges: (_ctx, _before, after) => { vars = after; },
+        saveToHistory: () => undefined,
+        refreshHistory: () => undefined,
+      };
+
+      const runner = new CollectionRunner(new HttpService(), host);
+      const items: CollectionItem[] = [
+        {
+          id: 'item-1',
+          type: 'request',
+          name: 'Health Check',
+          request: makeRequest(
+            'item-1',
+            'Health Check',
+            `${baseUrl}/health?token=secret-999&v=1`,
+            `
+pm.test('status is 200', () => pm.expect(pm.response.code).to.equal(200));
+pm.test('body check fails intentionally', () => pm.expect(pm.response.json().ok).to.equal(false));
+`
+          ),
+        },
+      ];
+
+      await runner.runCollection('Smoke Suite', items);
+
+      const progress = posted.find((m) => m.type === MessageType.RunCollectionProgress);
+      assert.ok(progress);
+      assert.strictEqual(progress!.failed, 1);
+      assert.ok(Array.isArray(progress!.tests));
+      assert.strictEqual((progress!.tests as Array<{ passed: boolean }>).length, 2);
+      assert.strictEqual((progress!.tests as Array<{ passed: boolean }>)[0].passed, true);
+      assert.strictEqual((progress!.tests as Array<{ passed: boolean }>)[1].passed, false);
+
+      const jsonReport = runner.buildLastRunReport('json');
+      assert.ok(jsonReport);
+      assert.strictEqual(jsonReport!.defaultName, 'Smoke-Suite-report.json');
+      const parsedJson = JSON.parse(jsonReport!.content);
+      assert.strictEqual(parsedJson.failed, 1);
+      assert.strictEqual(parsedJson.results[0].tests.length, 2);
+      assert.ok(!jsonReport!.content.includes('secret-999'), 'Expected query secret to be redacted');
+
+      const mdReport = runner.buildLastRunReport('markdown');
+      assert.ok(mdReport);
+      assert.strictEqual(mdReport!.defaultName, 'Smoke-Suite-report.md');
+      assert.ok(mdReport!.content.includes('# Collection Run Report: Smoke Suite'));
+      assert.ok(mdReport!.content.includes('1/2'));
+      assert.ok(mdReport!.content.includes('[PASS] status is 200'));
+      assert.ok(mdReport!.content.includes('[FAIL] body check fails intentionally'));
+      assert.ok(!mdReport!.content.includes('secret-999'));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('produces syntactically valid Runner client script and formats escaped report sections', () => {
+    assert.doesNotThrow(() => new vm.Script(getRequestPanelRunnerClientScript()));
+    const sampleJson = formatCollectionRunReportJson({
+      name: 'Audit',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      totalTimeMs: 42,
+      total: 1,
+      collectionTotal: 1,
+      selectedTotal: 1,
+      iterations: 1,
+      passed: 1,
+      failed: 0,
+      skipped: 0,
+      stopped: false,
+      stoppedOnFailure: false,
+      results: [{
+        index: 0,
+        requestIndex: 0,
+        iteration: 1,
+        name: 'Ping',
+        method: 'GET',
+        url: 'https://example.com/ping?key=topsecret',
+        status: 200,
+        statusText: 'OK',
+        time: 42,
+        failed: false,
+        error: null,
+        tests: [{ name: 'status 200', passed: true }],
+      }],
+    });
+    assert.ok(sampleJson.includes('key=[redacted]'));
+    const md = formatCollectionRunReportMarkdown(JSON.parse(sampleJson));
+    assert.ok(md.includes('| 1 | 1 | GET | Ping | 200 OK | 42 ms | 1/1 | PASS |'));
+  });
+});

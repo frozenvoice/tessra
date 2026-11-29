@@ -1,4 +1,5 @@
-﻿import * as vscode from 'vscode';
+﻿import * as crypto from 'crypto';
+import * as vscode from 'vscode';
 import { HttpService } from '../services/HttpService';
 import { WebSocketService } from '../services/WebSocketService';
 import { StorageService } from '../services/StorageService';
@@ -186,12 +187,7 @@ export class RequestPanel {
   }
 
   private static createNonce(): string {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-    let nonce = '';
-    for (let i = 0; i < 32; i++) {
-      nonce += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return nonce;
+    return crypto.randomBytes(24).toString('base64url');
   }
 
   // Show the panel. createNewTab=true opens an additional tab.
@@ -608,6 +604,20 @@ export class RequestPanel {
       case MessageType.RerunFailedCollection:
         await this.collectionRunner.rerunFailed(message.failedIndices ?? []);
         break;
+      case MessageType.ExportCollectionRunReport: {
+        const built = this.collectionRunner.buildLastRunReport(message.format === 'markdown' ? 'markdown' : 'json');
+        if (!built) { break; }
+        const isMd = message.format === 'markdown';
+        const saveUri = await vscode.window.showSaveDialog({
+          defaultUri: vscode.Uri.file(built.defaultName),
+          filters: isMd ? { Markdown: ['md'] } : { JSON: ['json'] },
+        });
+        if (saveUri) {
+          await vscode.workspace.fs.writeFile(saveUri, Buffer.from(built.content, 'utf-8'));
+          vscode.window.showInformationMessage(LocalizationService.t('info.exportedRunnerReport', { path: saveUri.fsPath }));
+        }
+        break;
+      }
       case MessageType.WebSocketConnect:
         this.webSocketManager.connect(message);
         break;
@@ -761,7 +771,7 @@ export class RequestPanel {
   ) {
     const maxItems = vscode.workspace.getConfiguration('tessra').get<number>('historyMaxItems', 500);
     const removed = RequestPanel.storage.addHistoryEntry({
-      id: Date.now().toString(36) + Math.random().toString(36).substring(2, 8),
+      id: Date.now().toString(36) + crypto.randomBytes(4).toString('hex'),
       request,
       response,
       timestamp: Date.now(),
@@ -770,7 +780,7 @@ export class RequestPanel {
       durationMs: timing?.durationMs,
     });
     if (removed > 0) {
-      vscode.window.setStatusBarMessage(`History: ${removed} old items removed (max ${maxItems})`, 3000);
+      vscode.window.setStatusBarMessage(LocalizationService.t('status.historyTrimmed', { removed, maxItems }), 3000);
     }
   }
 
@@ -863,6 +873,9 @@ export class RequestPanel {
       { label: 'fetch', target: 'fetch' as const },
       { label: 'axios', target: 'axios' as const },
       { label: 'Java HttpURLConnection', target: 'java' as const },
+      { label: 'Python (requests)', target: 'python' as const },
+      { label: 'Go (net/http)', target: 'go' as const },
+      { label: 'PowerShell (Invoke-RestMethod)', target: 'powershell' as const },
     ], {
       placeHolder: LocalizationService.t('panel.chooseCodegen'),
     });

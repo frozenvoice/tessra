@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { FormDataField, KeyValue, RequestBodyType } from '../models/types';
@@ -76,23 +77,25 @@ export class RequestBodyService {
     headers: KeyValue[],
     formData: FormDataField[]
   ): Promise<PreparedRequestBody> {
-    const boundary = `----TessraClient${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+    const boundary = `----TessraClient${crypto.randomBytes(8).toString('hex')}`;
     const parts: Buffer[] = [];
 
     for (const field of formData) {
+      this.validateMultipartHeaderValue('field name', field.key);
       if (field.type === 'file') {
         if (!field.value) {
           throw new Error(`Form-data file path is empty. (${field.key})`);
         }
 
-        const fileBuffer = await fs.readFile(field.value);
         const filename = path.basename(field.value);
+        this.validateMultipartHeaderValue('filename', filename);
+        const fileBuffer = await fs.readFile(field.value);
         const mimeType = this.inferMimeType(filename);
 
         parts.push(Buffer.from(`--${boundary}\r\n`, 'utf-8'));
         parts.push(
           Buffer.from(
-            `Content-Disposition: form-data; name="${this.escapeQuotes(field.key)}"; filename="${this.escapeQuotes(filename)}"\r\n`,
+            `Content-Disposition: form-data; name="${this.escapeQuotedParam(field.key)}"; filename="${this.escapeQuotedParam(filename)}"\r\n`,
             'utf-8'
           )
         );
@@ -103,7 +106,7 @@ export class RequestBodyService {
         parts.push(Buffer.from(`--${boundary}\r\n`, 'utf-8'));
         parts.push(
           Buffer.from(
-            `Content-Disposition: form-data; name="${this.escapeQuotes(field.key)}"\r\n\r\n${field.value}\r\n`,
+            `Content-Disposition: form-data; name="${this.escapeQuotedParam(field.key)}"\r\n\r\n${field.value}\r\n`,
             'utf-8'
           )
         );
@@ -168,7 +171,16 @@ export class RequestBodyService {
     }
   }
 
-  private static escapeQuotes(value: string): string {
-    return value.replace(/"/g, '\\"');
+  private static validateMultipartHeaderValue(label: string, value: string): void {
+    if (!value) {
+      throw new Error(`Invalid form-data ${label}: resolved value cannot be empty.`);
+    }
+    if (/[\x00-\x1F\x7F]/.test(value)) {
+      throw new Error(`Invalid form-data ${label}: control characters including CR/LF are not allowed.`);
+    }
+  }
+
+  private static escapeQuotedParam(value: string): string {
+    return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   }
 }

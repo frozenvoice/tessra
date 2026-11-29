@@ -52,16 +52,29 @@ const webviewHtmlPreviewOptions = {
   minify: true,
 };
 
+/** @type {import('esbuild').BuildOptions} */
+const webviewClientRuntimeOptions = {
+  entryPoints: ['src/webview/requestPanelClientEntry.ts'],
+  bundle: true,
+  outfile: 'dist/requestPanelClient.js',
+  format: 'iife',
+  platform: 'browser',
+  target: 'es2020',
+  sourcemap: false,
+  minify: true,
+};
+
 async function main() {
   if (isWatch) {
-    const [extCtx, hljsCtx, bodyConvCtx, htmlPreviewCtx] = await Promise.all([
+    const [extCtx, hljsCtx, bodyConvCtx, htmlPreviewCtx, clientRuntimeCtx] = await Promise.all([
       esbuild.context(extensionOptions),
       esbuild.context(webviewHljsOptions),
       esbuild.context(webviewBodyConversionOptions),
       esbuild.context(webviewHtmlPreviewOptions),
+      esbuild.context(webviewClientRuntimeOptions),
     ]);
     console.log('[esbuild] build started');
-    await Promise.all([extCtx.watch(), hljsCtx.watch(), bodyConvCtx.watch(), htmlPreviewCtx.watch()]);
+    await Promise.all([extCtx.watch(), hljsCtx.watch(), bodyConvCtx.watch(), htmlPreviewCtx.watch(), clientRuntimeCtx.watch()]);
     console.log('[esbuild] watching...');
   } else {
     await Promise.all([
@@ -69,6 +82,7 @@ async function main() {
       esbuild.build(webviewHljsOptions),
       esbuild.build(webviewBodyConversionOptions),
       esbuild.build(webviewHtmlPreviewOptions),
+      esbuild.build(webviewClientRuntimeOptions),
     ]);
     console.log('[esbuild] build complete');
   }

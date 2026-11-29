@@ -161,6 +161,7 @@ Tessra는 계정, 동기화, 요금제 제약 없이 VS Code 안에서 빠르게
 - 현재 요청 강조와 재시도 대기 상태를 보여주는 컬렉션 러너 상태 표시
 - 요청 사이 지연, 반복 실행, 실패 시 중지를 설정할 수 있는 컬렉션 러너 옵션
 - Runner Stop은 진행 중 요청, 재시도 대기, 요청 사이 지연을 함께 중단
+- 컬렉션 러너의 요청별 단언(assertion) pass/fail 상세, 실패 진단, 민감정보 마스킹 JSON / Markdown 보고서 내보내기
 - 컬렉션 러너 결과에서 실패한 요청만 다시 실행
 - 각 요청의 history 저장 설정이 켜져 있으면 컬렉션 러너 실행도 history에 저장
 - `method:` / `host:` / `type:` 토큰을 지원하는 Collection 필터
@@ -171,7 +172,8 @@ Tessra는 계정, 동기화, 요금제 제약 없이 VS Code 안에서 빠르게
 - 메서드/호스트 요약, 컬렉션/폴더 개수를 보여주는 더 촘촘한 사이드바 정보 밀도
 
 ### 응답 뷰어
-- Body / Headers / Cookies / Tests 탭과, 의미 있는 정적 HTML이 있을 때만 표시되는 Preview 탭
+- Body / Headers / Cookies / Tests 탭과, 의미 있는 정적 HTML 또는 매직 바이트 검증을 통과한 래스터 이미지(`PNG`, `JPEG`, `GIF`, `WebP`; `SVG`는 보안상 제외) Preview 탭
+- 대용량 JSON 트리의 지연·청크 렌더링 및 구문/XPath 강조 상한
 - 동적인 HTML 페이지는 Body 탭에 남고, HTTP/HTTPS 원본 페이지는 `URL 열기` 액션으로 열 수 있음
 - 읽기 좋은 응답 시간과 요청/수신 시각을 응답 메타데이터에 표시
 - Pin / Compare를 항상 노출하는 sticky 응답 요약과 `⋯`의 복사·저장·Mode 유틸
@@ -200,7 +202,8 @@ UTF-8 다중 바이트/chunk/BOM, CR/LF/CRLF, 빈 줄 이벤트 경계, 여러 `
 ### Scripts
 - Pre-request script
 - Test script
-- `pm.test`, `pm.expect`, `pm.environment`
+- `pm.test`, `pm.expect` (`equal`, `eql`, `include`, `match`, `property`, `lengthOf`, `a/an`, `above/below`, `true/false/ok`), `pm.environment`
+- `pm.response.responseTime`, `pm.response.responseSize`, `pm.response.headers.has(...)`, `pm.response.to.have.header(...)`, `pm.response.to.be.ok / success / redirect / clientError / serverError / error / json`, `pm.time.iso()`
 - SHA-256, HMAC-SHA256, Base64, UUID v4, Unix timestamp용 Script utilities
 - import로 들어온 스크립트는 요청 탭에서 명시적으로 신뢰 처리하기 전까지 비활성화 유지
 - `tessra.scriptTimeoutMs` 설정으로 script 실행 제한 시간을 조정 가능
@@ -220,7 +223,8 @@ pm.environment.set("sessionKey", String(body.key));
 ### Import / Export
 - 흔한 축약 flag를 처리하고 지원하지 않거나 잘못된 옵션은 경고로 알려주는 cURL import
 - Copy as cURL
-- OpenAPI import
+- 클립보드 cURL 가져오기(`Tessra: Import cURL from Clipboard`) 및 여러 줄 cURL 줄 연속(`\`, PowerShell `` ` ``, CRLF/LF) 지원
+- OpenAPI 3.x / Swagger 2.0 JSON 및 안전 부분집합 YAML(`.yaml` / `.yml`) 가져오기 (앵커/별칭 및 외부 원격 `$ref` 차단)
 - `/users/{userId}` 같은 OpenAPI path parameter는 `/users/{{userId}}` 형태의 Tessra placeholder로 가져오기
 - Tessra JSON collection import
 - 컬렉션, 환경, 기본 헤더, 변수, 활성 환경 상태를 묶은 Tessra 워크스페이스 백업 export / import
@@ -242,6 +246,9 @@ Workspace Backup / Restore v1에는 요청 히스토리와 열린 탭 / 탭 상�
 - `fetch`
 - `axios`
 - `Java HttpURLConnection`
+- `Python (requests)`
+- `Go (net/http)`
+- `PowerShell (Invoke-RestMethod)`
 
 ## 설치
 
@@ -314,7 +321,7 @@ VS Code 안에서 사용자 가이드를 보려면 `Tessra: Open Guide`를 실�
 - 타입: `string`
 - 기본값: `default`
 - collections / history / environments / default headers / saved tabs에 사용할 로컬 저장 프로필을 전환
-- Command Palette에서 `Tessra: Change Workspace Profile`로 빠르게 전환하거나 새 프로필 생성 가능
+- Command Palette에서 `Tessra: Change Workspace Profile`로 프로필 전환·생성·이름 변경·삭제 가능(`default`와 현재 활성 프로필 보호, 삭제 시 연결된 SecretStorage 항목 정리)
 - `default`는 평소 메인 작업용으로 두고, 다른 프로젝트나 import 실험, 임시 테스트가 기존 데이터와 섞이면 안 될 때 새 프로필을 만드는 것을 추천
 - 기준을 단순하게 잡으면 좋습니다. 서로 다른 프로젝트/작업 흐름은 프로필로, 같은 프로젝트 안의 `local` / `staging` / `prod` 차이는 환경으로 나누면 가장 덜 헷갈립니다
 

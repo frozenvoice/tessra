@@ -410,6 +410,35 @@ export function createScriptRealmBootstrap(serializedInput: string): string {
       if (actual === null || typeof actual !== 'object' || !(name in actual)) { throw new Error('Property \"' + string(name) + '\" does not exist.'); }
       if (arguments.length >= 2 && !deepEqual(actual[name], expectedValue)) { throw new Error('Property \"' + string(name) + '\" expected ' + describeValue(expectedValue) + ', received ' + describeValue(actual[name]) + '.'); }
     };
+    have.lengthOf = (expected) => {
+      const actualLen = (typeof actual === 'string' || arrayIsArray(actual)) ? actual.length : null;
+      if (actualLen === null || actualLen !== expected) {
+        throw new Error('Expected ' + describeValue(actual) + ' to have length ' + string(expected) + ', received ' + string(actualLen) + '.');
+      }
+      return api;
+    };
+    const assertType = (expectedType) => {
+      const normalized = string(expectedType).toLowerCase();
+      const actualType = actual === null ? 'null' : arrayIsArray(actual) ? 'array' : typeof actual;
+      if (actualType !== normalized) {
+        throw new Error('Expected ' + describeValue(actual) + ' to be a ' + normalized + ', received ' + actualType + '.');
+      }
+      return api;
+    };
+    be.a = assertType;
+    be.an = assertType;
+    be.above = (threshold) => {
+      if (typeof actual !== 'number' || !numberIsFinite(actual) || !(actual > threshold)) {
+        throw new Error('Expected ' + describeValue(actual) + ' to be above ' + string(threshold) + '.');
+      }
+      return api;
+    };
+    be.below = (threshold) => {
+      if (typeof actual !== 'number' || !numberIsFinite(actual) || !(actual < threshold)) {
+        throw new Error('Expected ' + describeValue(actual) + ' to be below ' + string(threshold) + '.');
+      }
+      return api;
+    };
     Object.defineProperty(be, 'true', { get: () => { if (actual !== true) { throw new Error('Expected true, received ' + describeValue(actual) + '.'); } return api; } });
     Object.defineProperty(be, 'false', { get: () => { if (actual !== false) { throw new Error('Expected false, received ' + describeValue(actual) + '.'); } return api; } });
     Object.defineProperty(be, 'ok', { get: () => { if (!actual) { throw new Error('Expected a truthy value, received ' + describeValue(actual) + '.'); } return api; } });
@@ -599,6 +628,8 @@ export function createScriptRealmBootstrap(serializedInput: string): string {
       for (let index = 0; index < headerNames.length; index += 1) { value.headers[headerNames[index]] = primitiveText(responseInput.headers[headerNames[index]]); }
     }
     value.body = primitiveText(responseInput.body);
+    value.time = typeof responseInput.time === 'number' && numberIsFinite(responseInput.time) ? responseInput.time : 0;
+    value.size = typeof responseInput.size === 'number' && numberIsFinite(responseInput.size) ? responseInput.size : 0;
     return value;
   })() : undefined;
   const response = responseData ? (() => {
@@ -609,6 +640,8 @@ export function createScriptRealmBootstrap(serializedInput: string): string {
     const headerNames = objectKeys(responseData.headers);
     for (let index = 0; index < headerNames.length; index += 1) { value.headers[headerNames[index]] = responseData.headers[headerNames[index]]; }
     value.body = responseData.body;
+    value.time = responseData.time;
+    value.size = responseData.size;
     value.json = () => jsonParse(value.body);
     return value;
   })() : undefined;
@@ -617,6 +650,8 @@ export function createScriptRealmBootstrap(serializedInput: string): string {
     const value = nullObject();
     value.code = responseData.status;
     value.status = responseData.statusText;
+    value.responseTime = responseData.time;
+    value.responseSize = responseData.size;
     value.headers = nullObject();
     value.headers.get = (name) => {
       const lookup = primitiveText(name).toLowerCase();
@@ -624,17 +659,53 @@ export function createScriptRealmBootstrap(serializedInput: string): string {
       for (let index = 0; index < names.length; index += 1) { if (names[index].toLowerCase() === lookup) { return responseData.headers[names[index]]; } }
       return undefined;
     };
+    value.headers.has = (name) => value.headers.get(name) !== undefined;
     value.text = () => responseData.body;
     value.json = () => jsonParse(responseData.body);
-    value.to = nullObject(); value.to.have = nullObject();
-    value.to.have.status = (expected) => { if (responseData.status !== expected) { throw new Error('Expected response status ' + string(expected) + ', received ' + string(responseData.status) + '.'); } };
+    value.to = nullObject();
+    value.to.have = nullObject();
+    value.to.be = nullObject();
+    value.to.have.status = (expected) => {
+      if (arrayIsArray(expected)) {
+        if (!expected.includes(responseData.status)) {
+          throw new Error('Expected response status in [' + expected.join(', ') + '], received ' + string(responseData.status) + '.');
+        }
+        return;
+      }
+      if (responseData.status !== expected) { throw new Error('Expected response status ' + string(expected) + ', received ' + string(responseData.status) + '.'); }
+    };
+    value.to.have.header = function (name, expectedValue) {
+      const actualHeader = value.headers.get(name);
+      if (actualHeader === undefined) {
+        throw new Error('Expected response header "' + primitiveText(name) + '" to exist.');
+      }
+      if (arguments.length >= 2 && actualHeader !== primitiveText(expectedValue)) {
+        throw new Error('Expected response header "' + primitiveText(name) + '" to equal "' + primitiveText(expectedValue) + '", received "' + actualHeader + '".');
+      }
+    };
+    value.to.have.jsonBody = () => {
+      try { jsonParse(responseData.body); }
+      catch { throw new Error('Expected response body to be valid JSON.'); }
+    };
+    const assertStatusRange = (min, max, label) => {
+      if (!(responseData.status >= min && responseData.status <= max)) {
+        throw new Error('Expected ' + label + ' status (' + string(min) + '-' + string(max) + '), received ' + string(responseData.status) + '.');
+      }
+    };
+    Object.defineProperty(value.to.be, 'ok', { get: () => { assertStatusRange(200, 299, '2xx ok'); return value; } });
+    Object.defineProperty(value.to.be, 'success', { get: () => { assertStatusRange(200, 299, '2xx success'); return value; } });
+    Object.defineProperty(value.to.be, 'redirect', { get: () => { assertStatusRange(300, 399, '3xx redirect'); return value; } });
+    Object.defineProperty(value.to.be, 'clientError', { get: () => { assertStatusRange(400, 499, '4xx clientError'); return value; } });
+    Object.defineProperty(value.to.be, 'serverError', { get: () => { assertStatusRange(500, 599, '5xx serverError'); return value; } });
+    Object.defineProperty(value.to.be, 'error', { get: () => { assertStatusRange(400, 599, '4xx/5xx error'); return value; } });
+    Object.defineProperty(value.to.be, 'json', { get: () => { value.to.have.jsonBody(); return value; } });
     return value;
   })() : undefined;
 
   const utilityApi = nullObject();
   utilityApi.crypto = nullObject(); utilityApi.crypto.sha256 = sha256; utilityApi.crypto.hmacSha256 = hmacSha256;
   utilityApi.encoding = nullObject(); utilityApi.encoding.base64Encode = base64Encode; utilityApi.encoding.base64Decode = base64Decode;
-  utilityApi.uuid = uuidV4; utilityApi.time = nullObject(); utilityApi.time.unix = () => Math.floor(Date.now() / 1000); utilityApi.time.unixMs = () => Date.now();
+  utilityApi.uuid = uuidV4; utilityApi.time = nullObject(); utilityApi.time.unix = () => Math.floor(Date.now() / 1000); utilityApi.time.unixMs = () => Date.now(); utilityApi.time.iso = () => new DateCtor().toISOString();
 
   const pm = nullObject();
   pm.request = request; pm.response = pmResponse; pm.environment = envApi; pm.variables = envApi; pm.test = test; pm.expect = expectation;

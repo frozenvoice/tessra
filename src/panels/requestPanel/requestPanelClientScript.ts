@@ -27,11 +27,7 @@ const rawVscode = acquireVsCodeApi();
 const WEBVIEW_SESSION_ID = ${JSON.stringify(sessionId || '')};
 // 호스트는 HTML 세션이 바뀐 뒤 도착한 이전 webview 메시지를 폐기한다.
 // getState/setState는 원본 API를 그대로 감싸서 webview draft 복원을 유지한다.
-const vscode = {
-  getState: () => rawVscode.getState(),
-  setState: (state) => rawVscode.setState(state),
-  postMessage: (message) => rawVscode.postMessage(Object.assign({}, message, { sessionId: WEBVIEW_SESSION_ID })),
-};
+const vscode = TessraClientRuntime.createSessionVscodeBridge(rawVscode, WEBVIEW_SESSION_ID);
 let i18n = ${localizedStrings};
 let appDateLocale = ${JSON.stringify(dateLocale)};
 let currentDisplayLanguage = ${JSON.stringify(displayLanguage)};
@@ -42,6 +38,7 @@ let currentRequestPanelTheme = ${JSON.stringify(requestPanelTheme)};
 let tabs = [];       // { id, name, method, url, headers, params, body, auth, response, error, loading }
 let activeTabId = null;
 let tabIdCounter = 0;
+let requestExecutionSeq = 0;
 let currentEnvName = null;
 let currentWorkspaceProfile = ${JSON.stringify(profileName || 'default')};
 let activeVarKeys = [];
@@ -429,7 +426,7 @@ function collectTemplateVariablesFromKeyValues(target, items) {
 }
 
 function isSensitiveKeyName(value) {
-  return /(^|[-_])(authorization|token|secret|password|passwd|pwd|api[-_]?key|session|cookie|access[-_]?token|refresh[-_]?token)([-_]|$)/i.test(String(value || '').trim());
+  return TessraClientRuntime.isSensitiveKeyName(value);
 }
 
 function authSummaryLabel(auth) {
@@ -1359,6 +1356,11 @@ ${getRequestPanelSettingsClientScript()}
 
 ${getRequestPanelPathVariablesClientScript()}
 
+function cloneKvList(items) { return TessraClientRuntime.cloneKvList(items); }
+function cloneFormDataList(items, regenerateIds) { return TessraClientRuntime.cloneFormDataList(items, regenerateIds); }
+function cloneAuthConfig(auth) { return TessraClientRuntime.cloneAuthConfig(auth); }
+function cloneScriptsConfig(scripts) { return TessraClientRuntime.cloneScriptsConfig(scripts); }
+
   function createTab(data) {
     const id = 'tab_' + (++tabIdCounter);
     const incomingName = data?.name;
@@ -1376,15 +1378,15 @@ ${getRequestPanelPathVariablesClientScript()}
     requestType: normalizeRequestType(data?.requestType, data?.url),
     method: data?.method || 'GET',
     url: data?.url || '',
-    headers: data?.headers || [],
-    params: data?.params || [],
-    pathVariableOverrides: prunePathVariableOverrides(data?.url || '', data?.pathVariableOverrides),
+    headers: cloneKvList(data?.headers),
+    params: cloneKvList(data?.params),
+    pathVariableOverrides: cloneKvList(prunePathVariableOverrides(data?.url || '', data?.pathVariableOverrides)),
     body: data?.body || '',
     bodyType: normalizeBodyType(data?.bodyType),
-    formData: data?.formData || [],
+    formData: cloneFormDataList(data?.formData, false),
     binaryFilePath: data?.binaryFilePath || '',
-    auth: data?.auth || { type: 'none' },
-      scripts: data?.scripts || { preRequest: '', test: '' },
+    auth: cloneAuthConfig(data?.auth),
+      scripts: cloneScriptsConfig(data?.scripts),
       jsonFormatStyle: data?.jsonFormatStyle || 'pretty',
       xmlFormatStyle: data?.xmlFormatStyle || 'inline',
       formatIndent: data?.formatIndent || '2',
@@ -1397,6 +1399,7 @@ ${getRequestPanelPathVariablesClientScript()}
       dirty: false,
     _snapshot: null,
     response: null,
+    sseView: null,
     websocketStatus: 'closed',
     websocketMessages: [],
     resolvedUrl: '',
@@ -1405,6 +1408,9 @@ ${getRequestPanelPathVariablesClientScript()}
     error: null,
     loading: false,
     progressVisible: false,
+    _progressTimer: null,
+    _elapsedTimer: null,
+    _requestToken: null,
     slideIn: false,
     lastEvent: data?.lastEvent || 'idle',
     responseTab: data?.responseTab || 'resBody',
@@ -1425,12 +1431,10 @@ ${getRequestPanelPathVariablesClientScript()}
   return id;
 }
 
-function clearTabRequestState(tab) {
-  if (!tab) return;
-  tab.loading = false;
-  tab.progressVisible = false;
-  if (tab._progressTimer) { clearTimeout(tab._progressTimer); tab._progressTimer = null; }
-  if (tab._elapsedTimer) { clearInterval(tab._elapsedTimer); tab._elapsedTimer = null; }
+function clearTabRequestState(tab) { TessraClientRuntime.clearTabRequestState(tab); }
+function clearAllTabRequestState() { TessraClientRuntime.clearAllTabRequestState(tabs); }
+function syncActiveLoadingElapsedTimer(mc, tab, requestToken) {
+  return TessraClientRuntime.syncActiveLoadingElapsedTimer(mc, tabs, activeTabId, tab, requestToken, Date.now());
 }
 
 function doCloseTab(id) {
@@ -1688,11 +1692,6 @@ function triggerStopSlam(btn) {
   setTimeout(function() { btn.classList.remove('stop-flash'); }, 160);
   
   setTimeout(function() { btn.classList.remove('stop-slam'); }, 400);
-  // vignette flash
-  var vig = document.createElement('div');
-  vig.className = 'stop-vignette-flash';
-  document.body.appendChild(vig);
-  setTimeout(function() { vig.remove(); }, 300);
 }
 
 
@@ -2166,7 +2165,7 @@ function showTabContextMenu(x, y, tabId, trigger) {
         break;
       case 'duplicate':
         saveActiveTabState();
-        createTab({ name: tab.name, autoName: !!tab.autoName, requestType: tab.requestType, requestEditorTab: tab.requestEditorTab, method: tab.method, url: tab.url, headers: tab.headers, params: tab.params, body: tab.body, bodyType: tab.bodyType, formData: tab.formData || [], binaryFilePath: tab.binaryFilePath || '', auth: tab.auth, scripts: tab.scripts || { preRequest: '', test: '' }, timeout: tab.timeout, followRedirects: tab.followRedirects, saveToHistory: tab.saveToHistory, tlsValidation: tab.tlsValidation, maxResponseSizeKb: tab.maxResponseSizeKb, retryCount: tab.retryCount, retryDelayMs: tab.retryDelayMs, stopAfterHeaders: tab.stopAfterHeaders, skipDefaultHeaders: tab.skipDefaultHeaders, disableScripts: tab.disableScripts, scriptsTrusted: tab.scriptsTrusted !== false, webSocketKeepAliveEnabled: tab.webSocketKeepAliveEnabled === true, webSocketKeepAliveIntervalSeconds: normalizeWebSocketKeepAliveInterval(tab.webSocketKeepAliveIntervalSeconds), webSocketKeepAliveMessage: normalizeWebSocketKeepAliveMessage(tab.webSocketKeepAliveMessage), jsonFormatStyle: tab.jsonFormatStyle, xmlFormatStyle: tab.xmlFormatStyle, formatIndent: tab.formatIndent, responseSearchQuery: tab.responseSearchQuery || '', responseSearchIndex: typeof tab.responseSearchIndex === 'number' ? tab.responseSearchIndex : 0, responseSearchCaseSensitive: tab.responseSearchCaseSensitive === true, responseSearchRegex: tab.responseSearchRegex === true, scriptHelpCollapsed: tab.scriptHelpCollapsed === true });
+        createTab(TessraClientRuntime.createDuplicateTabPayload(tab, prunePathVariableOverrides(tab.url || '', tab.pathVariableOverrides)));
         break;
     }
   });
@@ -3075,14 +3074,7 @@ function bindContentEvents() {
 
 
 function collectAllKv(container) {
-  if (!container) return [];
-  const arr = [];
-  container.querySelectorAll('.kv-row').forEach(row => {
-    const cb = row.querySelector('input[type="checkbox"]');
-    const inputs = row.querySelectorAll('input[type="text"],input[type="password"]');
-    if (inputs[0]?.value) arr.push({ key: inputs[0].value, value: inputs[1].value, enabled: cb?.checked !== false });
-  });
-  return arr;
+  return TessraClientRuntime.collectAllKv(container);
 }
 
 function hasExecutableScripts(scripts) {
@@ -3122,6 +3114,7 @@ function sendActiveTab() {
 
   
   const allHeaders = collectAllKv(mc.querySelector('.js-header-rows'));
+  clearTabRequestState(tab);
   tab.sseView = null;
   tab.loading = true;
   tab.lastEvent = 'sending';
@@ -3129,6 +3122,8 @@ function sendActiveTab() {
   tab.progressVisible = false;
   tab.slideIn = false;
   const requestStartedAt = Date.now();
+  const requestToken = 'req_' + (++requestExecutionSeq);
+  tab._requestToken = requestToken;
   tab.sendTime = requestStartedAt;
   tab.requestStartedAt = requestStartedAt;
   tab.requestEndedAt = null;
@@ -3141,32 +3136,21 @@ function sendActiveTab() {
     urlInput.classList.add('neon-active');
   }
 
-  
-  var elapsedTimer = null;
-  var progressTimer = setTimeout(function() {
-    if (!tab.loading) return;
+  tab._elapsedTimer = null;
+  tab._progressTimer = setTimeout(function() {
+    if (!tab || !tab.loading || tab._requestToken !== requestToken || tabs.indexOf(tab) < 0) return;
+    tab._progressTimer = null;
     tab.progressVisible = true;
-    
-      var timerEl = mc.querySelector('.js-elapsed-timer');
-      if (!timerEl) {
-        var loadingDiv = mc.querySelector('.js-loading-summary') || mc.querySelector('.res-area > div');
-        if (loadingDiv) {
-          var sp = document.createElement('span');
-          sp.className = 'elapsed-timer js-elapsed-timer';
-        loadingDiv.appendChild(sp);
+    syncActiveLoadingElapsedTimer(mc, tab, requestToken);
+    if (tab._elapsedTimer) { clearInterval(tab._elapsedTimer); tab._elapsedTimer = null; }
+    var elapsedTimer = setInterval(function() {
+      if (!syncActiveLoadingElapsedTimer(mc, tab, requestToken)) {
+        clearInterval(elapsedTimer);
+        if (tab._elapsedTimer === elapsedTimer) tab._elapsedTimer = null;
       }
-      timerEl = mc.querySelector('.js-elapsed-timer');
-    }
-    if (timerEl) {
-      elapsedTimer = setInterval(function() {
-        if (!tab.loading) { clearInterval(elapsedTimer); return; }
-        var elapsed = ((Date.now() - tab.sendTime) / 1000).toFixed(1);
-        timerEl.textContent = elapsed + 's';
-      }, 100);
-    }
+    }, 100);
+    tab._elapsedTimer = elapsedTimer;
   }, 3000);
-  tab._progressTimer = progressTimer;
-  tab._elapsedTimer = elapsedTimer;
 
   vscode.postMessage({
     type: 'sendRequest', tabId: tab.id,
@@ -3213,15 +3197,7 @@ function addKvRow(container, key, value) {
 }
 
 function collectKv(container) {
-  if (!container) return [];
-  const arr = [];
-  container.querySelectorAll('.kv-row').forEach(row => {
-    if (row.dataset.auto) return;
-    const cb = row.querySelector('input[type="checkbox"]');
-    const inputs = row.querySelectorAll('input[type="text"],input[type="password"]');
-    if (inputs[0]?.value) arr.push({ key: inputs[0].value, value: inputs[1].value, enabled: cb?.checked !== false });
-  });
-  return arr;
+  return TessraClientRuntime.collectKv(container);
 }
 
 function syncKvRowSensitivity(row) {
@@ -3400,53 +3376,7 @@ function healParamsMirrorFromUrl(mc) {
 }
 
 function parseBulkKeyValueText(text, target) {
-  var source = String(text || '').trim();
-  if (!source) return [];
-  if (target === 'params') {
-    var query = source;
-    var question = query.indexOf('?');
-    if (question >= 0) query = query.substring(question + 1);
-    if (query.indexOf('&') >= 0 && query.indexOf('\\n') < 0) {
-      return query.split('&').filter(Boolean).map(function(part) {
-        var eqIndex = part.indexOf('=');
-        if (eqIndex < 0) {
-          return { key: decodeURIComponent(part), value: '', enabled: true };
-        }
-        return {
-          key: decodeURIComponent(part.substring(0, eqIndex).replace(/\\+/g, ' ')),
-          value: decodeURIComponent(part.substring(eqIndex + 1).replace(/\\+/g, ' ')),
-          enabled: true
-        };
-      }).filter(function(item) { return item.key; });
-    }
-  }
-
-  return source
-    .split(/\\r?\\n/)
-    .map(function(line) { return line.trim(); })
-    .filter(Boolean)
-    .map(function(line) {
-      if (target === 'headers' && /^-H\s+/i.test(line)) {
-        line = line.replace(/^-H\s+/i, '').replace(/^['"]|['"]$/g, '');
-      }
-      var sepIndex = line.indexOf(':');
-      if (target === 'params' && (sepIndex < 0 || line.indexOf('=') >= 0 && line.indexOf('=') < sepIndex)) {
-        sepIndex = line.indexOf('=');
-      }
-      if (sepIndex < 0 && /\\t/.test(line)) {
-        var parts = line.split(/\\t+/);
-        return { key: parts.shift() || '', value: parts.join('\t'), enabled: true };
-      }
-      if (sepIndex < 0) {
-        return { key: line, value: '', enabled: true };
-      }
-      return {
-        key: line.substring(0, sepIndex).trim(),
-        value: line.substring(sepIndex + 1).trim(),
-        enabled: true
-      };
-    })
-    .filter(function(item) { return item.key; });
+  return TessraClientRuntime.parseBulkKeyValueText(text, target);
 }
 
 function formDataRowsHtml(items) {
@@ -3455,7 +3385,7 @@ function formDataRowsHtml(items) {
     var value = field.value || '';
     var fileName = isFile ? getFileName(value) : '';
     return '<div class="kv-row formdata-row' + (isFile ? ' is-file' : '') + '" data-row-id="' + escapeAttr(field.id || ('fd_' + Math.random().toString(36).slice(2, 8))) + '">' +
-      '<input type="checkbox"' + (field.enabled !== false ? ' checked' : '') + '/>' +
+      '<input type="checkbox" class="js-formdata-enabled"' + (field.enabled !== false ? ' checked' : '') + '/>' +
       '<input type="text" class="js-formdata-key" placeholder="' + escapeAttr(tr('webview.key')) + '" value="' + escapeAttr(field.key || '') + '"/>' +
       '<select class="js-formdata-type body-type-select formdata-kind" style="width:84px;margin-bottom:0">' +
         '<option value="text"' + (isFile ? '' : ' selected') + '>' + escapeHtml(tr('webview.text')) + '</option>' +
@@ -3472,9 +3402,7 @@ function formDataRowsHtml(items) {
 }
 
 function getFileName(filePath) {
-  var normalized = String(filePath || '').replace(/\\\\/g, '/');
-  var parts = normalized.split('/');
-  return parts[parts.length - 1] || normalized;
+  return TessraClientRuntime.getFileName(filePath);
 }
 
 function addFormDataRow(container, type) {
@@ -3483,7 +3411,7 @@ function addFormDataRow(container, type) {
   row.className = 'kv-row formdata-row' + (type === 'file' ? ' is-file' : '');
   row.dataset.rowId = 'fd_' + Math.random().toString(36).slice(2, 10);
   row.innerHTML =
-    '<input type="checkbox" checked/>' +
+    '<input type="checkbox" class="js-formdata-enabled" checked/>' +
     '<input type="text" class="js-formdata-key" placeholder="' + escapeAttr(tr('webview.key')) + '"/>' +
     '<select class="js-formdata-type body-type-select formdata-kind" style="width:84px;margin-bottom:0">' +
       '<option value="text"' + (type === 'file' ? '' : ' selected') + '>' + escapeHtml(tr('webview.text')) + '</option>' +
@@ -3528,36 +3456,7 @@ function renderFormDataSummary(fields) {
 }
 
 function collectFormData(container) {
-  if (!container) return [];
-  var arr = [];
-  container.querySelectorAll('.formdata-row').forEach(function(row) {
-    var cb = row.querySelector('input[type="checkbox"]');
-    var key = row.querySelector('.js-formdata-key')?.value || '';
-    var value = row.querySelector('.js-formdata-value')?.value || '';
-    var type = row.querySelector('.js-formdata-type')?.value || 'text';
-    if (!key && !value) return;
-    arr.push({
-      id: row.dataset.rowId || ('fd_' + Math.random().toString(36).slice(2, 8)),
-      key: key,
-      value: value,
-      enabled: cb?.checked !== false,
-      type: type === 'file' ? 'file' : 'text',
-    });
-  });
-  return arr;
-}
-
-function collectFormData(mc) {
-  const rows = mc.querySelectorAll('.js-formdata-rows .formdata-row');
-  const arr = [];
-  rows.forEach(function(row) {
-    const key = row.querySelector('.js-formdata-key')?.value || '';
-    const type = row.querySelector('.js-formdata-type')?.value || 'text';
-    const value = row.querySelector('.js-formdata-value')?.value || '';
-    const enabled = row.querySelector('.js-formdata-enabled')?.checked !== false;
-    arr.push({ key, type, value, enabled });
-  });
-  return arr;
+  return TessraClientRuntime.collectFormData(container);
 }
 
 
@@ -3648,7 +3547,10 @@ window.addEventListener('message', (event) => {
       tab.resolvedHeaders = msg.resolvedHeaders || [];
       tab.scriptResults = msg.scriptResults || { logs: [], tests: [] };
       var contentType = ((msg.response.headers?.['content-type'] || msg.response.headers?.['Content-Type'] || '') + '').toLowerCase();
-      tab.responseTab = (contentType.indexOf('html') >= 0 && hasMeaningfulStaticPreview(msg.response.body || '')) ? 'resPreview' : 'resBody';
+      var hasAutoHtmlPreview = contentType.indexOf('html') >= 0 && hasMeaningfulStaticPreview(msg.response.body || '');
+      var hasAutoImagePreview = typeof TessraClientRuntime?.detectSafeRasterImage === 'function'
+        && !!TessraClientRuntime.detectSafeRasterImage(contentType, msg.response.bodyBase64 || '');
+      tab.responseTab = (hasAutoHtmlPreview || hasAutoImagePreview) ? 'resPreview' : 'resBody';
       tab.error = null;
     } else {
       tab.lastEvent = 'error';
@@ -3723,6 +3625,7 @@ window.addEventListener('message', (event) => {
     var restoreTabs = msg.tabs || [];
     var restoreIdx = msg.activeIndex || 0;
     if (webviewDraftRestored && msg.replace === true) {
+      clearAllTabRequestState();
       tabs = [];
       activeTabId = null;
     }
@@ -3804,13 +3707,21 @@ window.addEventListener('message', (event) => {
         refreshDraftInsights(mainContent);
       }
     } else if (msg.target === 'formdata' && msg.rowId) {
-      var row = mainContent.querySelector('.formdata-row[data-row-id="' + msg.rowId + '"]');
+      var fdRows = mainContent.querySelectorAll('.formdata-row');
+      var row = null;
+      for (var rIdx = 0; rIdx < fdRows.length; rIdx++) {
+        if (fdRows[rIdx].dataset.rowId === msg.rowId) {
+          row = fdRows[rIdx];
+          break;
+        }
+      }
       var input = row?.querySelector('.js-formdata-value');
       if (input && msg.filePath) {
         input.value = msg.filePath;
         syncFormDataRow(row);
         markDirty();
         refreshDraftInsights(mainContent);
+        debouncePersist();
       }
     }
   }
@@ -3911,28 +3822,12 @@ window.addEventListener('message', (event) => {
 
 
 function isBinaryContentType(ct) {
-  var mime = (ct || '').split(';')[0].trim().toLowerCase();
-  if (!mime) return false;
-  if (mime.startsWith('text/')) return false;
-  if (mime.endsWith('+json') || mime.endsWith('+xml')) return false;
-  return [
-    'application/json',
-    'application/xml',
-    'text/xml',
-    'application/javascript',
-    'text/javascript',
-    'application/x-www-form-urlencoded',
-    'application/graphql',
-    'application/ld+json',
-    'application/x-ndjson',
-  ].indexOf(mime) < 0;
+  return TessraClientRuntime.isBinaryContentType(ct);
 }
 
 
 function formatSize(b) {
-  if (b < 1024) return b + ' B';
-  if (b < 1048576) return (b/1024).toFixed(1) + ' KB';
-  return (b/1048576).toFixed(1) + ' MB';
+  return TessraClientRuntime.formatSize(b);
 }
 
 function normalizeEpochMs(value) {
@@ -4024,16 +3919,7 @@ function getResponseDurationMs(tab, fallbackTime) {
 }
 
 function applyResponseTiming(tab, msg) {
-  if (!tab) return;
-  var startedAt = normalizeEpochMs(msg?.requestStartedAt) ?? normalizeEpochMs(tab.requestStartedAt) ?? normalizeEpochMs(tab.sendTime);
-  var endedAt = normalizeEpochMs(msg?.requestEndedAt) ?? Date.now();
-  var durationMs = normalizeDurationMs(msg?.durationMs);
-  if (durationMs === null && startedAt !== null && endedAt !== null) {
-    durationMs = Math.max(0, endedAt - startedAt);
-  }
-  tab.requestStartedAt = startedAt;
-  tab.requestEndedAt = endedAt;
-  tab.durationMs = durationMs;
+  TessraClientRuntime.applyResponseTiming(tab, msg);
 }
 
 function buildResponseTimingMetaHtml(tab) {
@@ -4446,7 +4332,7 @@ function handleVariableAutocompleteKeydown(event) {
 function buildWebviewDraftState() {
   saveActiveTabState();
   var tabData = tabs.map(function(t) {
-    return Object.assign({ name: t.name, autoName: !!t.autoName, requestType: normalizeRequestType(t.requestType, t.url), requestEditorTab: normalizeRequestEditorTab(t.requestEditorTab), requestSplitHeightPx: normalizeRequestSplitHeight(t.requestSplitHeightPx) || undefined, method: t.method, url: t.url, headers: t.headers, params: t.params, pathVariableOverrides: prunePathVariableOverrides(t.url || '', t.pathVariableOverrides), body: t.body, bodyType: t.bodyType, formData: t.formData || [], binaryFilePath: t.binaryFilePath || '', auth: t.auth, scripts: t.scripts || { preRequest: '', test: '' }, jsonFormatStyle: t.jsonFormatStyle, xmlFormatStyle: t.xmlFormatStyle, formatIndent: t.formatIndent, responseSearchQuery: t.responseSearchQuery || '', responseSearchIndex: typeof t.responseSearchIndex === 'number' ? t.responseSearchIndex : 0, responseSearchCaseSensitive: t.responseSearchCaseSensitive === true, responseSearchRegex: t.responseSearchRegex === true, scriptHelpCollapsed: t.scriptHelpCollapsed === true, pinned: t.pinned || false, requestId: t.requestId || undefined }, requestSettingsSnapshot(t));
+    return Object.assign({ name: t.name, autoName: !!t.autoName, requestType: normalizeRequestType(t.requestType, t.url), requestEditorTab: normalizeRequestEditorTab(t.requestEditorTab), requestEditorExpanded: t.requestEditorExpanded !== false, requestSplitHeightPx: normalizeRequestSplitHeight(t.requestSplitHeightPx) || undefined, method: t.method, url: t.url, headers: t.headers, params: t.params, pathVariableOverrides: prunePathVariableOverrides(t.url || '', t.pathVariableOverrides), body: t.body, bodyType: t.bodyType, formData: t.formData || [], binaryFilePath: t.binaryFilePath || '', auth: t.auth, scripts: t.scripts || { preRequest: '', test: '' }, jsonFormatStyle: t.jsonFormatStyle, xmlFormatStyle: t.xmlFormatStyle, formatIndent: t.formatIndent, responseSearchQuery: t.responseSearchQuery || '', responseSearchIndex: typeof t.responseSearchIndex === 'number' ? t.responseSearchIndex : 0, responseSearchCaseSensitive: t.responseSearchCaseSensitive === true, responseSearchRegex: t.responseSearchRegex === true, scriptHelpCollapsed: t.scriptHelpCollapsed === true, pinned: t.pinned || false, requestId: t.requestId || undefined }, requestSettingsSnapshot(t));
   });
   var activeIdx = tabs.findIndex(function(t) { return t.id === activeTabId; });
   return {
@@ -4505,6 +4391,8 @@ function flushPersist() {
 }
 
 window.addEventListener('beforeunload', flushPersist);
+window.addEventListener('unload', clearAllTabRequestState);
+window.addEventListener('pagehide', clearAllTabRequestState);
 
 
 function readInitialWebviewDraft() {

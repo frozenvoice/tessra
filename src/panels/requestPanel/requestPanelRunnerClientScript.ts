@@ -224,6 +224,8 @@ function showRunner(msg) {
     '<div class="runner-header">' +
       '<h3>' + escapeHtml(tf('webview.runTitle', { name: msg.name })) + '</h3>' +
       '<button class="btn btn-s js-runner-stop" data-testid="runner-stop" style="padding:2px 10px;font-size:13px">' + escapeHtml(tr('webview.runStop')) + '</button>' +
+      '<button class="btn btn-s js-runner-export-json hidden" data-testid="runner-export-json" style="padding:2px 10px;font-size:13px">' + escapeHtml(tr('webview.runExportJson')) + '</button>' +
+      '<button class="btn btn-s js-runner-export-md hidden" data-testid="runner-export-md" style="padding:2px 10px;font-size:13px">' + escapeHtml(tr('webview.runExportMarkdown')) + '</button>' +
       '<button class="btn btn-s js-runner-rerun hidden" style="padding:2px 10px;font-size:13px">' + escapeHtml(tr('webview.runRerunFailed')) + '</button>' +
       '<button class="btn btn-s js-runner-close hidden" data-testid="runner-close" style="padding:2px 10px;font-size:13px">' + escapeHtml(tr('webview.runClose')) + '</button>' +
     '</div>' +
@@ -257,6 +259,18 @@ function showRunner(msg) {
     this.textContent = tr('webview.runStopping');
   });
   
+  runnerOverlay.querySelector('.js-runner-export-json')?.addEventListener('click', function() {
+    vscode.postMessage({ type: 'exportCollectionRunReport', format: 'json' });
+  });
+  runnerOverlay.querySelector('.js-runner-export-md')?.addEventListener('click', function() {
+    vscode.postMessage({ type: 'exportCollectionRunReport', format: 'markdown' });
+  });
+  runnerOverlay.querySelector('.js-runner-export-json')?.addEventListener('click', function() {
+    vscode.postMessage({ type: 'exportCollectionRunReport', format: 'json' });
+  });
+  runnerOverlay.querySelector('.js-runner-export-md')?.addEventListener('click', function() {
+    vscode.postMessage({ type: 'exportCollectionRunReport', format: 'markdown' });
+  });
   runnerOverlay.querySelector('.js-runner-close').addEventListener('click', function() {
     if (runnerOverlay) { runnerOverlay.remove(); runnerOverlay = null; }
   });
@@ -273,33 +287,77 @@ function showRunner(msg) {
     vscode.postMessage({ type: 'rerunFailedCollection', failedIndices: failedIndices });
   });
   
-  runnerOverlay.querySelector('.js-runner-list').addEventListener('click', function(e) {
-    var row = e.target.closest('.runner-row');
-    if (!row) return;
+  var toggleRunnerDetailRow = function(row) {
     var idx = parseInt(row.dataset.idx);
     var existing = row.nextElementSibling;
     if (existing && existing.classList.contains('runner-detail')) {
       existing.remove();
+      row.setAttribute('aria-expanded', 'false');
       return;
     }
     var r = runnerResults[idx];
     if (!r) return;
     var detail = document.createElement('div');
     detail.className = 'runner-detail';
+    detail.setAttribute('data-testid', 'runner-detail');
+    var sections = [];
     if (r.error) {
-      detail.textContent = tr('webview.runError') + ': ' + r.error;
-    } else if (r.response) {
+      sections.push('<div class="runner-detail-error" data-testid="runner-detail-error">' + escapeHtml(tr('webview.runError') + ': ' + r.error) + '</div>');
+    }
+    if (Array.isArray(r.tests) && r.tests.length > 0) {
+      sections.push(
+        '<div class="runner-detail-tests" data-testid="runner-detail-tests">' +
+          '<div class="runner-detail-section-title">' + escapeHtml(tr('webview.tests')) + ' (' + r.tests.filter(function(t) { return t.passed; }).length + '/' + r.tests.length + ')</div>' +
+          r.tests.map(function(test) {
+            var stateCls = test.passed ? 'pass' : 'fail';
+            var stateText = test.passed ? tr('webview.testResult.pass') : tr('webview.testResult.fail');
+            var errHtml = !test.passed && test.error
+              ? '<div class="runner-assertion-error">' + escapeHtml(test.error) + '</div>'
+              : '';
+            return '<div class="runner-assertion-row ' + stateCls + '" data-testid="runner-assertion-row">' +
+              '<span class="runner-assertion-badge ' + stateCls + '">' + escapeHtml(stateText) + '</span>' +
+              '<span class="runner-assertion-name">' + escapeHtml(test.name) + '</span>' +
+              errHtml +
+            '</div>';
+          }).join('') +
+        '</div>'
+      );
+    }
+    if (r.response) {
       var body = r.response.body || '';
       var ct = (r.response.headers?.['content-type'] || r.response.headers?.['Content-Type'] || '').toLowerCase();
       if (r.response.bodyBase64 && isBinaryContentType(ct)) {
         body = tr('webview.binaryResponse');
       }
       if (body.length > 2000) body = body.substring(0, 2000) + '\\n... (truncated)';
-      detail.textContent = tr('webview.runStatus') + ': ' + r.response.status + ' ' + r.response.statusText +
-        '\\n' + tr('webview.size') + ': ' + formatSize(r.response.size) +
-        (responseDecodingWarningText(r.response) ? '\\n' + responseDecodingWarningText(r.response) : '') + '\\n\\n' + body;
+      var warning = responseDecodingWarningText(r.response);
+      sections.push(
+        '<pre class="runner-detail-body">' +
+          escapeHtml(
+            tr('webview.runStatus') + ': ' + r.response.status + ' ' + r.response.statusText +
+            '\\n' + tr('webview.size') + ': ' + formatSize(r.response.size) +
+            (warning ? '\\n' + warning : '') +
+            '\\n\\n' + body
+          ) +
+        '</pre>'
+      );
     }
+    detail.innerHTML = sections.join('');
+    row.setAttribute('aria-expanded', 'true');
     row.after(detail);
+  };
+  var runnerListEl = runnerOverlay.querySelector('.js-runner-list');
+  runnerListEl.addEventListener('click', function(e) {
+    var row = e.target.closest('.runner-row');
+    if (!row) return;
+    toggleRunnerDetailRow(row);
+  });
+  runnerListEl.addEventListener('keydown', function(e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    var row = e.target.closest('.runner-row');
+    if (!row) return;
+    e.preventDefault();
+    toggleRunnerDetailRow(row);
   });
 }
 
@@ -345,21 +403,31 @@ function updateRunnerRow(msg) {
   var cls = isPassed ? 'pass' : 'fail';
   var icon = isPassed ? '\\u2705' : '\\u274C';
   var statusStr = msg.error ? 'ERR' : (msg.status + '');
+  var tests = Array.isArray(msg.tests) ? msg.tests : [];
+  var passedTestsCount = tests.filter(function(t) { return t.passed; }).length;
+  var failedTestsCount = tests.length - passedTestsCount;
+  var testsBadgeHtml = tests.length > 0
+    ? '<span class="rr-tests ' + (failedTestsCount > 0 ? 'fail' : 'pass') + '" data-testid="runner-row-tests">' + escapeHtml(passedTestsCount + '/' + tests.length) + '</span>'
+    : '';
   var row = document.createElement('div');
   row.className = 'runner-row method-' + msg.method + ' ' + cls;
+  row.tabIndex = 0;
+  row.setAttribute('role', 'button');
+  row.setAttribute('aria-expanded', 'false');
   row.dataset.idx = msg.index;
   row.dataset.requestIndex = msg.requestIndex;
   row.innerHTML =
     '<span class="rr-idx">' + (msg.index + 1) + '</span>' +
     '<span class="method-badge method-' + msg.method + '">' + msg.method + '</span>' +
     '<span class="rr-name">' + escapeHtml(tf('webview.runRowName', { iteration: msg.iteration || 1, name: msg.name })) + '</span>' +
+    testsBadgeHtml +
     '<span class="rr-status">' + statusStr + '</span>' +
     '<span class="rr-time">' + (msg.time ? msg.time + 'ms' : '-') + '</span>' +
     '<span class="rr-icon">' + icon + '</span>';
   list.appendChild(row);
 
   
-  runnerResults[msg.index] = { error: msg.error, response: msg.response, failed: !isPassed, requestIndex: msg.requestIndex };
+  runnerResults[msg.index] = { error: msg.error, response: msg.response, failed: !isPassed, requestIndex: msg.requestIndex, tests: tests };
 
   
   var totalRuns = msg.totalRuns || msg.total;
@@ -387,6 +455,11 @@ function finishRunner(msg) {
   
   var stopBtn = runnerOverlay.querySelector('.js-runner-stop');
   if (stopBtn) stopBtn.classList.add('hidden');
+  var hasResults = runnerResults.length > 0;
+  var exportJsonBtn = runnerOverlay.querySelector('.js-runner-export-json');
+  if (exportJsonBtn) exportJsonBtn.classList.toggle('hidden', !hasResults);
+  var exportMdBtn = runnerOverlay.querySelector('.js-runner-export-md');
+  if (exportMdBtn) exportMdBtn.classList.toggle('hidden', !hasResults);
   var rerunBtn = runnerOverlay.querySelector('.js-runner-rerun');
   if (rerunBtn) {
     rerunBtn.classList.toggle('hidden', msg.failed <= 0);

@@ -56,6 +56,7 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 - method / host / type / status / pinned 토큰 필터
 - Run All Requests
 - 컬렉션 러너 delay / iterations / stop-on-failure 옵션
+- 컬렉션 러너 요청별 단언 상세·실패 진단 및 마스킹된 JSON / Markdown 보고서 내보내기
 - 컬렉션 러너에서 실패한 요청만 재실행
 - 컬렉션 러너 실행 결과는 각 요청의 history 저장 설정이 켜져 있으면 history에 저장
 - History pin / filter / 날짜 그룹화 / prune, 보존 개수 설정 진입점
@@ -114,6 +115,9 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 - `fetch`
 - `axios`
 - `Java HttpURLConnection`
+- `Python (requests)`
+- `Go (net/http)`
+- `PowerShell (Invoke-RestMethod)`
 
 ### 요청별 Settings 탭
 - timeout은 첫 네트워크 시도부터 DNS·연결/TLS·업로드·응답 본문·리다이렉트·재시도 대기 전체에 하나의 단조 deadline을 적용한다. 0은 무제한이고 만료는 재시도하지 않는다. Body 준비·전/후 스크립트와 러너 항목 사이 대기는 제외하며 각 항목은 독립 예산을 쓴다.
@@ -154,13 +158,14 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 ### 워크스페이스 프로필
 - `tessra.workspaceProfile` 설정으로 로컬 저장 프로필 전환
 - collections / history / environments / default headers / saved tabs를 프로필별로 분리
-- Command Palette에서 `Tessra: Change Workspace Profile` 제공
+- Command Palette에서 `Tessra: Change Workspace Profile`로 프로필 전환·생성·이름 변경·삭제 제공(`default` 및 활성 프로필 삭제 차단)
 - 요청 패널 상태 스트립 확장 영역에 현재 프로필 표시
 - `default`는 메인 작업용으로 두고, 다른 프로젝트나 import 실험이 기존 작업과 섞이면 안 될 때 새 프로필을 만드는 방향을 권장
 
 ### OpenAPI import 사용
 - Command Palette에서 `Tessra: Import OpenAPI` 실행
-- OpenAPI JSON 파일을 선택하면 paths, methods, base URL 예시를 컬렉션과 환경으로 변환하고, `/users/{userId}` 같은 path parameter는 `/users/{{userId}}` 형태로 가져온다
+- OpenAPI JSON 또는 안전 부분집합 YAML(`.yaml`/`.yml`) 파일을 선택하면 paths, methods, base URL 예시를 컬렉션과 환경으로 변환하고, `/users/{userId}` 같은 path parameter는 `/users/{{userId}}` 형태로 가져온다
+- `Tessra: Import cURL from Clipboard`를 포함한 명시적 클립보드 cURL 가져오기 및 멀티라인 줄 연속 파싱을 지원한다
 
 ## 현재 구조 메모
 - 요청 패널 오케스트레이션은 `src/panels/RequestPanel.ts`에 있다

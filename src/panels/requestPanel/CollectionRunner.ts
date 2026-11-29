@@ -1,35 +1,32 @@
 import { HttpService, SendHandle } from '../../services/HttpService';
 import { RequestDeadline, RequestTimeoutError } from '../../services/RequestDeadline';
 import { getSseSnapshot, SseStreamUpdate } from '../../services/SseStream';
-import { VariableService } from '../../services/VariableService';
-import { PathVariableService } from '../../services/PathVariableService';
 import {
   CollectionItem,
   KeyValue,
   MessageType,
   Request,
   Response,
+  ScriptTestResult,
 } from '../../models/types';
-import { AuthService } from '../../services/AuthService';
-import { RequestBodyService } from '../../services/RequestBodyService';
+import {
+  CollectionRunReport,
+  formatCollectionRunReportJson,
+  formatCollectionRunReportMarkdown,
+} from './runnerReport';
 import { ScriptRunner } from '../../services/ScriptRunner';
 import { LocalizationService } from '../../services/LocalizationService';
 import { ExecutionContext, hasEnvironmentChanges } from './executionContext';
 import { SecretRedactor } from '../../services/secretVariables';
-import { SecretExecutionHost, requestVariableTexts, secretDiagnostic, createSecretHistorySnapshot, reprotectScriptVariables } from './secretExecution';
+import { SecretExecutionHost, requestVariableTexts, secretDiagnostic, reprotectScriptVariables } from './secretExecution';
+import { prepareExecutableRequest } from './requestPreparation';
 import {
-  buildUrl,
   cloneAllKeyValues,
   cloneFormDataFields,
   cloneKeyValues,
-  coalesceQueryParams,
   createCancelableDelay,
-  createHistoryRequestSnapshot,
   createRequestTiming,
   createScriptableRequest,
-  createUnresolvedVariableError,
-  findPayloadUnresolvedVariables,
-  findUnresolvedVariables,
   isScriptExecutionBlocked,
   normalizeBodyType,
   normalizeMethod,
@@ -95,6 +92,7 @@ interface CollectionRequestRunResult {
   error: string | null;
   response: Response | null;
   failed: boolean;
+  tests: ScriptTestResult[];
 }
 
 export const DEFAULT_COLLECTION_RUNNER_OPTIONS: NormalizedCollectionRunnerOptions = {
@@ -178,6 +176,7 @@ export class CollectionRunner {
   private lastCollectionRunName: string | null = null;
   private lastCollectionRunBaseName: string | null = null;
   private lastCollectionRunOptions: NormalizedCollectionRunnerOptions = { ...DEFAULT_COLLECTION_RUNNER_OPTIONS };
+  private lastCollectionRunReport: CollectionRunReport | null = null;
 
   constructor(
     private readonly httpService: HttpService,
@@ -243,6 +242,22 @@ export class CollectionRunner {
     this.lastCollectionRunRequests = [];
     this.lastCollectionRunName = null;
     this.lastCollectionRunBaseName = null;
+    this.lastCollectionRunReport = null;
+  }
+
+  buildLastRunReport(format: 'json' | 'markdown'): { content: string; defaultName: string } | null {
+    if (!this.lastCollectionRunReport || this.lastCollectionRunReport.results.length === 0) {
+      return null;
+    }
+    const baseSlug = (this.lastCollectionRunReport.name || 'collection-run')
+      .replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'collection-run';
+    return {
+      content: format === 'markdown'
+        ? formatCollectionRunReportMarkdown(this.lastCollectionRunReport)
+        : formatCollectionRunReportJson(this.lastCollectionRunReport),
+      defaultName: format === 'markdown' ? `${baseSlug}-report.md` : `${baseSlug}-report.json`,
+    };
   }
 
   private async runCollectionRequests(
@@ -290,6 +305,22 @@ export class CollectionRunner {
 
     let vars = this.host.getActiveVariables();
     const startTime = Date.now();
+    const report: CollectionRunReport = {
+      name,
+      startedAt: new Date(startTime).toISOString(),
+      totalTimeMs: 0,
+      total: requests.length,
+      collectionTotal,
+      selectedTotal,
+      iterations: options.iterations,
+      passed: 0,
+      failed: 0,
+      skipped: 0,
+      stopped: false,
+      stoppedOnFailure: false,
+      results: [],
+    };
+    this.lastCollectionRunReport = report;
     let passed = 0;
     let failed = 0;
     let skipped = 0;
@@ -320,6 +351,30 @@ export class CollectionRunner {
         completedRuns++;
         if (result.result.failed) { failed++; } else { passed++; }
 
+        report.results.push({
+          index: runIndex,
+          requestIndex,
+          iteration: iterationIndex + 1,
+          name: result.result.name,
+          method: result.result.method,
+          url: result.result.url,
+          status: result.result.status,
+          statusText: result.result.statusText,
+          time: result.result.time,
+          failed: result.result.failed,
+          error: result.result.error,
+          tests: result.result.tests.map((test) => ({ ...test })),
+        });
+        report.passed = passed;
+        report.failed = failed;
+        report.skipped = skipped;
+        report.totalTimeMs = Date.now() - startTime;
+
+        const progressContentType = String(result.result.response?.headers?.['content-type'] || result.result.response?.headers?.['Content-Type'] || '');
+        const webviewResponse = result.result.response && result.result.response.bodyBase64 && HttpService.isBinaryContentType(progressContentType)
+          ? { ...result.result.response, body: '' }
+          : result.result.response;
+
         this.host.postMessage({
           type: MessageType.RunCollectionProgress,
           index: runIndex,
@@ -335,7 +390,8 @@ export class CollectionRunner {
           statusText: result.result.statusText,
           time: result.result.time,
           error: result.result.error,
-          response: result.result.response,
+          tests: result.result.tests,
+          response: webviewResponse,
           passed,
           failed,
           skipped,
@@ -372,6 +428,12 @@ export class CollectionRunner {
     }
 
     if (runId === this.activeRunId && this.host.isExecutionContextCurrent(context)) {
+      report.passed = passed;
+      report.failed = failed;
+      report.skipped = skipped;
+      report.totalTimeMs = Date.now() - startTime;
+      report.stopped = this.stoppedRunIds.has(runId);
+      report.stoppedOnFailure = stoppedOnFailure;
       this.host.postMessage({
         type: MessageType.RunCollectionDone,
         total: requests.length,
@@ -435,6 +497,7 @@ export class CollectionRunner {
     let status = 0;
     let statusText = '';
     let time = 0;
+    let tests: ScriptTestResult[] = [];
     const isStopped = () => this.isRunStopped(input.runId) || !this.host.isExecutionContextCurrent(input.context);
 
     try {
@@ -462,86 +525,27 @@ export class CollectionRunner {
         vars = preRequestResult.envVariables;
       }
 
-      const method = normalizeMethod(requestState.method, initialMethod);
-      const bodyType = normalizeBodyType(requestState.bodyType);
-      requestState.method = method;
-      requestState.bodyType = bodyType;
-
-      const pathVariableOverrides = PathVariableService.pruneOverrides(
-        requestState.url,
-        req.pathVariableOverrides
-      );
-      const resolvedUrl = PathVariableService.resolveUrl(requestState.url, pathVariableOverrides, vars);
-      if (/^wss?:\/\//i.test(resolvedUrl)) {
-        throw new Error(LocalizationService.t('panel.runnerWebSocketUnsupported'));
-      }
-      const resolvedHeaders = VariableService.resolveKeyValues(requestState.headers, vars);
-      const resolvedParams = VariableService.resolveKeyValues(requestState.params, vars);
-      const resolvedBody = VariableService.resolve(requestState.body ?? '', vars);
-      const resolvedFormData = cloneFormDataFields(requestState.formData ?? []).map((field) => ({
-        ...field,
-        key: VariableService.resolve(field.key, vars),
-        value: VariableService.resolve(field.value, vars),
-      }));
-      const resolvedBinaryFilePath = VariableService.resolve(requestState.binaryFilePath ?? '', vars);
-      const defaultHeaders = VariableService.resolveKeyValues(sourceDefaults, vars);
-      const requestKeySet = new Set(
-        resolvedHeaders.filter((header) => header.enabled && header.key).map((header) => header.key.toLowerCase())
-      );
-      const mergedDefaults = defaultHeaders.filter(
-        (header) => header.enabled && header.key && !requestKeySet.has(header.key.toLowerCase())
-      );
-      const finalHeaders = [...mergedDefaults, ...resolvedHeaders];
-      const finalParams = coalesceQueryParams(resolvedUrl, resolvedParams);
-      const unresolvedVariables = findUnresolvedVariables(
-        resolvedUrl,
-        finalHeaders,
-        finalParams,
-        resolvedBody,
-        requestState.auth,
-        vars
-      );
-      unresolvedVariables.push(...findPayloadUnresolvedVariables(resolvedFormData, resolvedBinaryFilePath, vars));
-      if (unresolvedVariables.length > 0) {
-        throw new Error(createUnresolvedVariableError(unresolvedVariables));
-      }
-
-      const credentialHeaderNames = AuthService.applyAuth(requestState.auth, finalHeaders, finalParams, vars);
-      const url = buildUrl(resolvedUrl, finalParams);
-      progressMethod = method;
-      progressUrl = redactor.mask(url);
-      const preparedBody = await RequestBodyService.prepare({
-        bodyType,
-        body: requestState.body ?? '',
-        formData: requestState.formData ?? [],
-        binaryFilePath: requestState.binaryFilePath ?? '',
-        headers: finalHeaders,
+      const prepared = await prepareExecutableRequest({
+        requestState,
+        initialMethod,
+        pathVariableOverrides: req.pathVariableOverrides,
+        sourceDefaults,
         vars,
+        settings,
+        redactor,
+        rejectWebSocketUrl: true,
+        onBeforePrepareBody: ({ method: preparedMethod, url: preparedUrl }) => {
+          progressMethod = preparedMethod;
+          progressUrl = redactor.mask(preparedUrl);
+        },
       });
+      if (!prepared.ok) {
+        throw new Error(prepared.errorMessage);
+      }
       if (isStopped()) { return null; }
-      const executedRequest = createScriptableRequest({
-        method,
-        url,
-        headers: preparedBody.headers,
-        params: finalParams,
-        body: preparedBody.resolvedBody,
-        bodyType,
-        formData: preparedBody.resolvedFormData,
-        binaryFilePath: preparedBody.resolvedBinaryFilePath,
-        auth: { type: 'none' },
-      });
-      historyRequest = redactor.hasSecrets
-        ? createSecretHistorySnapshot({ ...requestState, method, bodyType, pathVariableOverrides }, sourceDefaults, settings, redactor)
-        : createHistoryRequestSnapshot(
-        method,
-        url,
-        preparedBody.headers,
-        preparedBody.resolvedBody,
-        bodyType,
-        preparedBody.resolvedFormData,
-        preparedBody.resolvedBinaryFilePath,
-        settings
-      );
+
+      const { method, bodyType, url, preparedBody, credentialHeaderNames, executedRequest } = prepared;
+      historyRequest = prepared.historySnapshot;
 
       const totalAttempts = Math.max(1, settings.retryCount + 1);
       const deadline = new RequestDeadline(settings.timeout);
@@ -668,7 +672,12 @@ export class CollectionRunner {
           this.host.saveEnvironmentChanges(input.context, vars, testResult.envVariables, redactor);
         }
         vars = testResult.envVariables;
-        const failedTests = testResult.result.tests.filter((test) => !test.passed).length;
+        tests = testResult.result.tests.map((test) => ({
+          name: test.name,
+          passed: test.passed,
+          ...(test.error ? { error: test.error } : {}),
+        }));
+        const failedTests = tests.filter((test) => !test.passed).length;
         if (failedTests > 0) {
           error = `Tests failed: ${failedTests}`;
         }
@@ -718,6 +727,7 @@ export class CollectionRunner {
         error,
         response,
         failed: status >= 400 || !!error,
+        tests,
       },
     };
   }

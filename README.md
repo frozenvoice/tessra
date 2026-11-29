@@ -160,6 +160,7 @@ App-generated request metadata, history, code copies, diagnostics, and script lo
 - Live collection runner status with active request highlighting and retry countdowns
 - Runner options for delay between requests, multiple iterations, and stop-on-failure behavior
 - Runner Stop cancels active requests, retry waits, and inter-request delays
+- Per-request test assertion breakdown, failure diagnostics, and secret-redacted JSON / Markdown report export from the collection runner
 - Rerun failed requests only from the collection runner summary
 - Collection runner executions are saved to history when each request's Save to history setting is enabled
 - Collection filtering with `method:`, `host:`, and `type:` tokens
@@ -170,7 +171,8 @@ App-generated request metadata, history, code copies, diagnostics, and script lo
 - Denser sidebar rows with method/host summaries and collection/folder item counts
 
 ### Response viewer
-- Body / Headers / Cookies / Tests tabs, plus Preview when the response contains meaningful static HTML
+- Body / Headers / Cookies / Tests tabs, plus Preview for meaningful static HTML or magic-byte-verified raster images (`PNG`, `JPEG`, `GIF`, `WebP`; `SVG` excluded for safety)
+- Lazy chunked JSON tree rendering for large payloads and bounded syntax/XPath highlighting
 - Dynamic HTML pages stay in Body while `Open URL` remains available for HTTP/HTTPS resolved pages
 - Readable response durations with requested/received timestamps in the response metadata
 - Sticky response toolbar for finding text, compare, and response actions
@@ -199,7 +201,8 @@ Limits remain active: 256 KiB per line/event, 512 KiB pending parser data, 500 r
 ### Scripts
 - Pre-request scripts
 - Test scripts
-- `pm.test`, `pm.expect`, `pm.environment`
+- `pm.test`, `pm.expect` (`equal`, `eql`, `include`, `match`, `property`, `lengthOf`, `a/an`, `above/below`, `true/false/ok`), `pm.environment`
+- `pm.response.responseTime`, `pm.response.responseSize`, `pm.response.headers.has(...)`, `pm.response.to.have.header(...)`, `pm.response.to.be.ok / success / redirect / clientError / serverError / error / json`, `pm.time.iso()`
 - Script utilities for SHA-256, HMAC-SHA256, Base64, UUID v4, and Unix timestamps
 - Imported scripts stay disabled until you explicitly trust them in the request tab
 - Script execution timeout is configurable with `tessra.scriptTimeoutMs`
@@ -219,7 +222,8 @@ Then use `{{sessionKey}}` in request 2.
 ### Import / Export
 - cURL import handles common compact flags and warns about unsupported or malformed options
 - Copy as cURL
-- OpenAPI import
+- cURL import from Clipboard (`Tessra: Import cURL from Clipboard`) or Command Palette input with multiline continuation support (Bash `\`, PowerShell `` ` ``, CRLF/LF)
+- OpenAPI 3.x / Swagger 2.0 JSON and safe-subset YAML (`.yaml` / `.yml`) import (anchors/aliases and external remote `$ref` excluded)
 - OpenAPI path parameters such as `/users/{userId}` import as Tessra placeholders like `/users/{{userId}}`
 - Tessra JSON collection import
 - Tessra workspace backup export / import for collections, environments, default headers, variables, and active environment state
@@ -241,6 +245,9 @@ Workspace Backup / Restore v1 does not include request history or open tabs / ta
 - `fetch`
 - `axios`
 - `Java HttpURLConnection`
+- `Python (requests)`
+- `Go (net/http)`
+- `PowerShell (Invoke-RestMethod)`
 
 ## Install
 
@@ -313,7 +320,7 @@ Run `Tessra: Open Guide` to open the user guide inside VS Code.
 - Type: `string`
 - Default: `default`
 - Switches the active local storage profile for collections, history, environments, default headers, and saved tabs
-- Use `Tessra: Change Workspace Profile` to switch or create profiles quickly from the Command Palette
+- Use `Tessra: Change Workspace Profile` to switch, create, rename, or delete custom profiles (while protecting `default` and active profiles, cleaning SecretStorage entries on delete)
 - Keep `default` as your everyday workspace, then create a separate profile when another project, imported spec, or experiment should not mix with it
 - A good rule of thumb: use profiles for different projects or workflows, and use environments for `local` / `staging` / `prod` inside the same project
 

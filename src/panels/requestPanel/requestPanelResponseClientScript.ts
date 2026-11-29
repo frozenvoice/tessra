@@ -1,67 +1,13 @@
 /** Request panel Response Viewer client fragment (same Webview lexical scope as main client script). */
 export function getRequestPanelResponseClientScript(): string {
   return /*js*/ `
-function normalizeCompareList(value, fallback) {
-  if (Array.isArray(value)) {
-    return value.map(function(item) { return String(item || '').trim(); }).filter(Boolean);
-  }
-  if (typeof value === 'string') {
-    return value.split(',').map(function(item) { return item.trim(); }).filter(Boolean);
-  }
-  return fallback.slice();
-}
-
-function normalizeCompareSettings(value) {
-  var mode = value && (value.mode === 'raw' || value.mode === 'pretty' || value.mode === 'normalized')
-    ? value.mode
-    : 'normalized';
-  return {
-    mode: mode,
-    includeMetadataSummary: value ? value.includeMetadataSummary !== false : true,
-    foldUnchangedSections: value ? value.foldUnchangedSections !== false : DEFAULT_COMPARE_FOLD_UNCHANGED,
-    ignoreHeaders: normalizeCompareList(value && value.ignoreHeaders, DEFAULT_COMPARE_IGNORE_HEADERS),
-    ignoreJsonPaths: normalizeCompareList(value && value.ignoreJsonPaths, DEFAULT_COMPARE_IGNORE_JSON_PATHS)
-  };
-}
-
-function cloneCompareSettings(value) {
-  var normalized = normalizeCompareSettings(value);
-  return {
-    mode: normalized.mode,
-    includeMetadataSummary: normalized.includeMetadataSummary,
-    foldUnchangedSections: normalized.foldUnchangedSections,
-    ignoreHeaders: normalized.ignoreHeaders.slice(),
-    ignoreJsonPaths: normalized.ignoreJsonPaths.slice()
-  };
-}
-
-function compareModeShort(mode) {
-  return mode === 'raw' ? tr('webview.modeRaw') : mode === 'pretty' ? tr('webview.modePretty') : tr('webview.modeNormalized');
-}
-
-function compareModeLabel(mode) {
-  return mode === 'raw' ? tr('webview.modeRaw') : mode === 'pretty' ? tr('webview.modePretty') : tr('webview.modeNormalized');
-}
-
-function simpleHash(value) {
-  var hash = 5381;
-  for (var i = 0; i < value.length; i++) {
-    hash = ((hash << 5) + hash) + value.charCodeAt(i);
-    hash = hash & hash;
-  }
-  return (hash >>> 0).toString(36);
-}
-
-function buildResponseSignature(snapshot) {
-  return [
-    snapshot.status || 0,
-    snapshot.statusText || '',
-    snapshot.contentType || '',
-    snapshot.resolvedUrl || '',
-    snapshot.body ? snapshot.body.length : 0,
-    simpleHash(snapshot.bodyBase64 || snapshot.body || '')
-  ].join('|');
-}
+function normalizeCompareList(value, fallback) { return TessraClientRuntime.normalizeCompareList(value, fallback); }
+function normalizeCompareSettings(value) { return TessraClientRuntime.normalizeCompareSettings(value); }
+function cloneCompareSettings(value) { return TessraClientRuntime.cloneCompareSettings(value); }
+function compareModeShort(mode) { return mode === 'raw' ? tr('webview.modeRaw') : mode === 'pretty' ? tr('webview.modePretty') : tr('webview.modeNormalized'); }
+function compareModeLabel(mode) { return mode === 'raw' ? tr('webview.modeRaw') : mode === 'pretty' ? tr('webview.modePretty') : tr('webview.modeNormalized'); }
+function simpleHash(value) { return TessraClientRuntime.simpleHash(value); }
+function buildResponseSignature(snapshot) { return TessraClientRuntime.buildResponseSignature(snapshot); }
 
 function createResponseSnapshot(tab, response, label) {
   if (!tab || !response) return null;
@@ -396,7 +342,7 @@ function switchResponseTabInContent(mc, tabName) {
   } else if (isPreview && preview) {
     preview.classList.remove('hidden');
     preview.setAttribute('aria-hidden', 'false');
-    if (tab?.response?.body) {
+    if (tab?.response?.body || tab?.response?.bodyBase64) {
       syncPreviewFrame(preview, tab);
     }
   }
@@ -503,15 +449,33 @@ function hasHtmlPreview(tab) {
   return hasMeaningfulStaticPreview(tab.response.body || '');
 }
 
+function getImagePreviewInfo(tab) {
+  if (!tab?.response || typeof TessraClientRuntime?.detectSafeRasterImage !== 'function') return null;
+  var contentType = ((tab.response.headers?.['content-type'] || tab.response.headers?.['Content-Type'] || '') + '');
+  return TessraClientRuntime.detectSafeRasterImage(contentType, tab.response.bodyBase64 || '');
+}
+
 function syncPreviewFrame(preview, tab) {
+  var imageInfo = getImagePreviewInfo(tab);
+  if (imageInfo) {
+    preview.classList.add('res-preview-image');
+    preview.innerHTML =
+      '<div class="res-image-preview-wrap" data-testid="response-image-preview">' +
+        '<img class="res-image-preview" data-testid="response-image-el" src="' + escapeAttr(imageInfo.dataUrl) + '" alt="' + escapeAttr(tr('webview.preview')) + '"/>' +
+        '<div class="res-image-preview-meta">' + escapeHtml(imageInfo.mime + ' \u00B7 ' + formatSize(imageInfo.byteLength)) + '</div>' +
+      '</div>';
+    return;
+  }
+  preview.classList.remove('res-preview-image');
   TessraHtmlPreview.syncPreviewFrame(preview, tab, getHtmlPreviewLocale());
 }
 
 function buildHttpResponseAreaHtml(tab) {
   if (tab.sseView) return buildSseResponseAreaHtml(tab);
   if (tab.loading) {
+    var elapsedHtml = TessraClientRuntime.buildLoadingSummaryElapsedHtml(tab, Date.now());
     return '<div class="res-empty-shell">' +
-      '<div class="js-loading-summary" style="padding:6px"><span class="spinner"></span>' + escapeHtml(tr('webview.loading')) + '</div>' +
+      '<div class="js-loading-summary" style="padding:6px"><span class="spinner"></span>' + escapeHtml(tr('webview.loading')) + elapsedHtml + '</div>' +
       '<div class="request-stage-hint" style="padding:0 6px 6px">' + escapeHtml(tr('webview.loading.hint')) + '</div>' +
       '<div class="skeleton-loader"><div class="skeleton-line"></div><div class="skeleton-line"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>' +
     '</div>';
@@ -596,7 +560,7 @@ function buildHttpResponseAreaHtml(tab) {
       }
       cookiesTableHtml += '</tbody></table>';
     }
-    const previewAvailable = lang === 'html' && hasHtmlPreview(tab);
+    const previewAvailable = (lang === 'html' && hasHtmlPreview(tab)) || !!getImagePreviewInfo(tab);
     const activeResponseTab = tab.responseTab === 'resPreview' && !previewAvailable
       ? 'resBody'
       : tab.responseTab === 'resCookies' && cookieCount === 0
@@ -754,7 +718,7 @@ function buildHttpResponseAreaHtml(tab) {
       toolbarHtml +
       '</div>' +
       (lang === 'json' ? '<div id="responseBodyPanel" role="tabpanel" aria-labelledby="responseTab-resBody" aria-hidden="' + (showBody ? 'false' : 'true') + '" class="json-tree js-res-tree js-res-body' + (showBody ? '' : ' hidden') + '" data-testid="response-body-tree"></div>' : '') +
-      '<div id="' + (lang === 'json' ? 'responseRawPanel' : 'responseBodyPanel') + '"' + (lang === 'json' ? '' : ' role="tabpanel" aria-labelledby="responseTab-resBody"') + ' aria-hidden="' + (lang === 'json' || !showBody ? 'true' : 'false') + '" class="json-body js-res-raw js-res-body' + ((lang === 'json' || !showBody) ? ' hidden' : '') + '" data-testid="response-body">' + rawBodyHtml + '</div>' +
+      '<div id="' + (lang === 'json' ? 'responseRawPanel' : 'responseBodyPanel') + '"' + (lang === 'json' ? '' : ' role="tabpanel" aria-labelledby="responseTab-resBody"') + ' aria-hidden="' + (lang === 'json' || !showBody ? 'true' : 'false') + '" class="json-body js-res-raw js-res-body' + ((lang === 'json' || !showBody) ? ' hidden' : '') + '" data-testid="response-body" data-initial-rendered="1">' + rawBodyHtml + '</div>' +
       '<div id="responseHeadersPanel" role="tabpanel" aria-labelledby="responseTab-resHeaders" aria-hidden="' + (showHeaders ? 'false' : 'true') + '" class="res-headers-panel' + (showHeaders ? '' : ' hidden') + ' js-res-headers">' +
         (tab.resolvedHeaders && tab.resolvedHeaders.length
           ? '<div class="resolved-headers-section"><div class="resolved-headers-title">' + escapeHtml(tr('webview.requestHeadersResolved')) + '</div>' +
@@ -1073,6 +1037,10 @@ function bindResponseViewerEvents(mc) {
 
   // Expand All
   mc.querySelector('.js-expand-all')?.addEventListener('click', () => {
+    const tc = mc.querySelector('.js-res-tree');
+    if (tc) {
+      tc.querySelectorAll('.jt-children[data-lazy-node]').forEach(el => hydrateLazyJsonNode(tc, el));
+    }
     mc.querySelectorAll('.js-res-tree .jt-children').forEach(el => el.classList.remove('collapsed'));
     mc.querySelectorAll('.js-res-tree button.jt-toggle').forEach(el => { el.setAttribute('aria-expanded', 'true'); });
     mc.querySelectorAll('.js-res-tree .jt-ellipsis').forEach(el => el.classList.add('hidden'));
@@ -1120,22 +1088,35 @@ function bindResponseViewerEvents(mc) {
   }
 
   
-  if (mc.querySelector('.js-res-body-toolbar')) {
-    applyFormat(mc);
-  }
-
-  
   const treeContainer = mc.querySelector('.js-res-tree');
   if (treeContainer && !treeContainer.hasChildNodes()) {
     const tab = tabs.find(t => t.id === activeTabId);
     if (tab?.response?.body) {
       try {
         const parsed = JSON.parse(tab.response.body);
-        treeContainer.innerHTML = buildJsonTree(parsed, '', true, '$');
-        treeContainer._jsonData = parsed;
-        bindTreeToggles(treeContainer);
+        mountJsonTree(treeContainer, parsed);
       } catch {}
     }
+  }
+}
+
+function mountJsonTree(treeContainer, parsed) {
+  if (!treeContainer) return;
+  const lazyMap = treeContainer._lazyNodes && typeof treeContainer._lazyNodes.clear === 'function'
+    ? (treeContainer._lazyNodes.clear(), treeContainer._lazyNodes)
+    : new Map();
+  treeContainer._lazyNodes = lazyMap;
+  treeContainer.innerHTML = buildJsonTree(parsed, '', true, '$', 0, {
+    count: 0,
+    maxEagerNodes: 350,
+    maxEagerDepth: 2,
+    lazyMap: lazyMap,
+    nextLazyId: 1,
+  });
+  treeContainer._jsonData = parsed;
+  if (treeContainer.dataset?.togglesBound !== 'true') {
+    if (treeContainer.dataset) treeContainer.dataset.togglesBound = 'true';
+    bindTreeToggles(treeContainer);
   }
 }
 
@@ -1147,7 +1128,9 @@ function appendJsonPath(basePath, segment, isArray) {
     : ((basePath || '$') + '[' + JSON.stringify(segment) + ']');
 }
 
-function buildJsonTree(val, key, isLast, path) {
+function buildJsonTree(val, key, isLast, path, depth, state) {
+  var currentDepth = typeof depth === 'number' ? depth : 0;
+  if (state) state.count += 1;
   const comma = isLast ? '' : '<span class="jt-comma">,</span>';
   const keyHtml = key !== '' ? '<span class="jt-key">' + escapeHtml('"' + key + '"') + '</span><span class="jt-separator">: </span>' : '';
   const copyPath = path || '$';
@@ -1179,14 +1162,22 @@ function buildJsonTree(val, key, isLast, path) {
       '<span class="jt-brace">' + open + close + '</span>' + comma + copyBtn + '</div>';
   }
 
-  let childrenHtml = '';
-  entries.forEach(([k, v], idx) => {
-    const childKey = isArr ? '' : String(k);
-    const childPath = appendJsonPath(copyPath, String(k), isArr);
-    childrenHtml += buildJsonTree(v, childKey, idx === count - 1, childPath);
-  });
-
   const summary = tfCount(isArr ? 'webview.jsonItems' : 'webview.jsonKeys', count);
+  const shouldDefer = !!(state && state.lazyMap && currentDepth >= 1 && (count > 200 || state.count >= state.maxEagerNodes || (currentDepth >= state.maxEagerDepth && count > 20)));
+  if (shouldDefer) {
+    const lazyId = 'ln_' + (state.nextLazyId++);
+    state.lazyMap.set(lazyId, { entries: entries, startIndex: 0, path: copyPath, isArr: isArr, depth: currentDepth + 1 });
+    return '<div class="jt-row"' + pathAttr + rowTitle + '>' +
+        '<button class="jt-toggle" type="button" aria-expanded="false" aria-label="' + escapeAttr(tf('webview.toggleJsonNode', { path: copyPath })) + '" title="' + escapeAttr(tf('webview.toggleJsonNode', { path: copyPath })) + '"><span class="jt-chevron" aria-hidden="true">›</span></button>' + keyHtml +
+        '<span class="jt-brace">' + open + '</span>' +
+        '<span class="jt-ellipsis" title="' + summary + '"> ... ' + summary + ' </span>' +
+        copyBtn +
+      '</div>' +
+      '<div class="jt-children jt-node collapsed" data-lazy-node="' + lazyId + '"></div>' +
+      '<div class="jt-row"><span class="jt-toggle"></span><span class="jt-brace">' + close + '</span>' + comma + '</div>';
+  }
+
+  const childrenHtml = renderJsonTreeChunk(entries, 0, isArr, copyPath, currentDepth + 1, state);
 
   return '<div class="jt-row"' + pathAttr + rowTitle + '>' +
       '<button class="jt-toggle" type="button" aria-expanded="true" aria-label="' + escapeAttr(tf('webview.toggleJsonNode', { path: copyPath })) + '" title="' + escapeAttr(tf('webview.toggleJsonNode', { path: copyPath })) + '"><span class="jt-chevron" aria-hidden="true">›</span></button>' + keyHtml +
@@ -1196,6 +1187,54 @@ function buildJsonTree(val, key, isLast, path) {
     '</div>' +
     '<div class="jt-children jt-node">' + childrenHtml + '</div>' +
     '<div class="jt-row"><span class="jt-toggle"></span><span class="jt-brace">' + close + '</span>' + comma + '</div>';
+}
+
+function renderJsonTreeChunk(entries, startIndex, isArr, parentPath, depth, state) {
+  const total = entries.length;
+  const maxChunk = state && state.lazyMap ? 150 : total;
+  const endIndex = Math.min(total, startIndex + maxChunk);
+  const parts = [];
+  for (let idx = startIndex; idx < endIndex; idx++) {
+    const k = entries[idx][0];
+    const v = entries[idx][1];
+    const childKey = isArr ? '' : String(k);
+    const childPath = appendJsonPath(parentPath, String(k), isArr);
+    parts.push(buildJsonTree(v, childKey, idx === total - 1, childPath, depth, state));
+  }
+  if (endIndex < total && state && state.lazyMap) {
+    const remaining = total - endIndex;
+    const lazyId = 'ln_' + (state.nextLazyId++);
+    state.lazyMap.set(lazyId, { entries: entries, startIndex: endIndex, path: parentPath, isArr: isArr, depth: depth });
+    const moreSummary = tfCount(isArr ? 'webview.jsonItems' : 'webview.jsonKeys', remaining);
+    parts.push(
+      '<div class="jt-row">' +
+        '<button class="jt-toggle" type="button" aria-expanded="false" aria-label="' + escapeAttr(tf('webview.toggleJsonNode', { path: parentPath })) + '" title="' + escapeAttr(tf('webview.toggleJsonNode', { path: parentPath })) + '"><span class="jt-chevron" aria-hidden="true">›</span></button>' +
+        '<span class="jt-ellipsis" title="' + escapeAttr(moreSummary) + '"> ... +' + moreSummary + ' </span>' +
+      '</div>' +
+      '<div class="jt-children jt-node collapsed" data-lazy-node="' + lazyId + '"></div>'
+    );
+  }
+  return parts.join('');
+}
+
+function hydrateLazyJsonNode(treeContainer, childrenEl) {
+  if (!treeContainer || !childrenEl || !childrenEl.dataset?.lazyNode) return;
+  const lazyId = childrenEl.dataset.lazyNode;
+  const payload = treeContainer._lazyNodes && treeContainer._lazyNodes.get(lazyId);
+  childrenEl.removeAttribute('data-lazy-node');
+  if (!payload) return;
+  treeContainer._lazyNodes.delete(lazyId);
+  const entries = payload.entries || [];
+  const childState = {
+    count: 0,
+    maxEagerNodes: 350,
+    maxEagerDepth: (payload.depth || 1) + 2,
+    lazyMap: treeContainer._lazyNodes,
+    nextLazyId: (treeContainer._nextLazyId = (treeContainer._nextLazyId || 100000)),
+  };
+  const html = renderJsonTreeChunk(entries, payload.startIndex || 0, !!payload.isArr, payload.path, payload.depth, childState);
+  treeContainer._nextLazyId = childState.nextLazyId;
+  childrenEl.innerHTML = html;
 }
 
 function resolveJsonPath(root, path) {
@@ -1247,6 +1286,9 @@ function bindTreeToggles(container) {
     const row = toggle.closest('.jt-row');
     const children = row?.nextElementSibling;
     if (!children || !children.classList.contains('jt-children')) return;
+    if (!collapsed && children.dataset?.lazyNode) {
+      hydrateLazyJsonNode(container, children);
+    }
     children.classList.toggle('collapsed', collapsed);
     toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
     row.querySelector('.jt-ellipsis')?.classList.toggle('hidden', !collapsed);
@@ -1384,16 +1426,23 @@ function extractXmlLinePaths(body) {
   });
 }
 
+var XML_XPATH_HIGHLIGHT_MAX_CHARS = 120000;
+var XML_XPATH_HIGHLIGHT_MAX_LINES = 2000;
+var RESPONSE_HIGHLIGHT_MAX_CHARS = 150000;
+
 function renderXmlBodyWithPaths(body) {
-  var lines = String(body || '').split('\\n');
-  var linePaths = extractXmlLinePaths(body);
+  var source = String(body || '');
+  var lines = source.split('\\n');
+  var linePaths = extractXmlLinePaths(source);
+  var skipSyntaxHighlight = source.length > XML_XPATH_HIGHLIGHT_MAX_CHARS || lines.length > XML_XPATH_HIGHLIGHT_MAX_LINES;
   return '<div class="xml-path-body">' + lines.map(function(line, index) {
     var xpath = linePaths[index];
     var copyButton = xpath
       ? '<button class="xml-path-copy js-copy-xml-path" type="button" data-copy-path="' + escapeAttr(xpath) + '" title="' + escapeAttr(tf('webview.copyXPathValue', { path: xpath })) + '">' + escapeHtml(tr('webview.copyXPathShort')) + '</button>'
       : '';
+    var contentHtml = !line ? '&nbsp;' : (skipSyntaxHighlight ? escapeHtml(line) : highlightBody(line, 'xml'));
     return '<div class="xml-path-line"' + (xpath ? ' data-copy-path="' + escapeAttr(xpath) + '"' : '') + '>' +
-      '<span class="xml-path-content">' + (line ? highlightBody(line, 'xml') : '&nbsp;') + '</span>' +
+      '<span class="xml-path-content">' + contentHtml + '</span>' +
       copyButton +
     '</div>';
   }).join('') + '</div>';
@@ -1403,21 +1452,13 @@ function renderXmlBodyWithPaths(body) {
 
 var hljsLangMap = { json: 'json', html: 'html', xml: 'xml', js: 'javascript', css: 'css', text: 'plaintext' };
 
-function detectLang(ct, body) {
-  if (ct.includes('json') || ct.includes('javascript') && tryJsonParse(body)) return 'json';
-  if (ct.includes('html')) return 'html';
-  if (ct.includes('xml') || ct.includes('svg')) return 'xml';
-  if (ct.includes('javascript') || ct.includes('ecmascript')) return 'js';
-  if (ct.includes('css')) return 'css';
-  if (tryJsonParse(body)) return 'json';
-  if (body.trimStart().startsWith('<!') || body.trimStart().startsWith('<html')) return 'html';
-  if (body.trimStart().startsWith('<?xml') || body.trimStart().startsWith('<rss')) return 'xml';
-  return 'text';
-}
-function tryJsonParse(s) { try { JSON.parse(s); return true; } catch { return false; } }
+function detectLang(ct, body) { return TessraClientRuntime.detectLang(ct, body); }
+function tryJsonParse(s) { return TessraClientRuntime.tryJsonParse(s); }
 
 function highlightBody(body, lang) {
-  
+  if (body && body.length > RESPONSE_HIGHLIGHT_MAX_CHARS) {
+    return escapeHtml(body);
+  }
   if (lang === 'json') {
     try { body = JSON.stringify(JSON.parse(body), null, 2); } catch {}
   }
@@ -1559,9 +1600,16 @@ function syncResponseSearch(mc) {
     setJsonBodyMode(mc, 'raw');
   }
 
-  rawEl.innerHTML = lang === 'xml' && !query
-    ? renderXmlBodyWithPaths(displayBody)
-    : renderResponseBody(displayBody, lang, query, activeIndex, searchState);
+  var renderKey = [lang, tab.jsonFormatStyle || 'pretty', tab.xmlFormatStyle || 'inline', tab.formatIndent || '2', query, activeIndex, !!searchState.caseSensitive, !!searchState.regex].join('|');
+  if (rawEl.dataset?.renderedKey !== renderKey) {
+    if (rawEl.dataset) rawEl.dataset.renderedKey = renderKey;
+    if (query || !rawEl.hasAttribute('data-initial-rendered')) {
+      rawEl.innerHTML = lang === 'xml' && !query
+        ? renderXmlBodyWithPaths(displayBody)
+        : renderResponseBody(displayBody, lang, query, activeIndex, searchState);
+    }
+    rawEl.removeAttribute('data-initial-rendered');
+  }
 
   var countEl = mc.querySelector('.js-response-search-count');
   if (countEl) {
@@ -1642,20 +1690,21 @@ function applyFormat(mc) {
   
   var rawEl = mc.querySelector('.js-res-raw');
   if (rawEl) {
+    rawEl.removeAttribute('data-initial-rendered');
     var searchQuery = tab.responseSearchQuery || '';
+    var fmtKey = [opts.lang, tab.jsonFormatStyle || 'pretty', tab.xmlFormatStyle || 'inline', tab.formatIndent || '2', searchQuery, tab.responseSearchIndex || 0, !!tab.responseSearchCaseSensitive, !!tab.responseSearchRegex].join('|');
+    if (rawEl.dataset) rawEl.dataset.renderedKey = fmtKey;
     rawEl.innerHTML = opts.lang === 'xml' && !searchQuery
       ? renderXmlBodyWithPaths(formatted)
       : renderResponseBody(formatted, opts.lang, searchQuery, tab.responseSearchIndex || 0, getResponseSearchState(tab));
   }
-  
+
   if (opts.lang === 'json') {
     var treeEl = mc.querySelector('.js-res-tree');
-    if (treeEl) {
+    if (treeEl && !treeEl.hasChildNodes()) {
       try {
         var parsed = JSON.parse(body);
-        treeEl.innerHTML = buildJsonTree(parsed, '', true, '$');
-        treeEl._jsonData = parsed;
-        bindTreeToggles(treeEl);
+        mountJsonTree(treeEl, parsed);
       } catch {}
     }
   }
@@ -1663,127 +1712,7 @@ function applyFormat(mc) {
   debouncePersist();
 }
 
-function formatJson(body, style, indent) {
-  try {
-    var parsed = JSON.parse(body);
-    if (style === 'compact') return JSON.stringify(parsed);
-    return JSON.stringify(parsed, null, indent);
-  } catch { return body; }
-}
-
-
-function formatXml(xml, style, indent) {
-  
-  xml = xml.replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n');
-
-  if (style === 'compact') {
-    
-    return xml.replace(/>\\s+</g, '><').replace(/^\\s+|\\s+$/g, '');
-  }
-
-  
-  var tokens = xmlTokenize(xml);
-
-  if (style === 'inline') {
-    return xmlBuildInline(tokens, indent);
-  }
-
-  // Pretty
-  return xmlBuildPretty(tokens, indent);
-}
-
-function xmlTokenize(xml) {
-  var tokens = [];
-  var re = /(<\\?[\\s\\S]*?\\?>|<!--[\\s\\S]*?-->|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|<\\/[^>]+>|<[^>]+\\/\\s*>|<[^>]+>)/g;
-  var lastIndex = 0;
-  var match;
-  while ((match = re.exec(xml)) !== null) {
-    if (match.index > lastIndex) {
-      var text = xml.substring(lastIndex, match.index).trim();
-      if (text) tokens.push({ type: 'text', value: text });
-    }
-    var tag = match[1];
-    if (tag.startsWith('<?')) tokens.push({ type: 'decl', value: tag });
-    else if (tag.startsWith('<!--')) tokens.push({ type: 'comment', value: tag });
-    else if (tag.startsWith('<![CDATA[')) tokens.push({ type: 'cdata', value: tag });
-    else if (tag.startsWith('</')) tokens.push({ type: 'close', value: tag });
-    else if (tag.endsWith('/>')) tokens.push({ type: 'self', value: tag });
-    else tokens.push({ type: 'open', value: tag });
-    lastIndex = re.lastIndex;
-  }
-  if (lastIndex < xml.length) {
-    var tail = xml.substring(lastIndex).trim();
-    if (tail) tokens.push({ type: 'text', value: tail });
-  }
-  return tokens;
-}
-
-function xmlBuildPretty(tokens, indent) {
-  var lines = [];
-  var depth = 0;
-  for (var i = 0; i < tokens.length; i++) {
-    var t = tokens[i];
-    if (t.type === 'close') {
-      depth = Math.max(0, depth - 1);
-      lines.push(indentStr(depth, indent) + t.value);
-    } else if (t.type === 'open') {
-      lines.push(indentStr(depth, indent) + t.value);
-      depth++;
-    } else {
-      lines.push(indentStr(depth, indent) + t.value);
-    }
-  }
-  return lines.join('\\n');
-}
-
-function xmlBuildInline(tokens, indent) {
-  
-  
-  var lines = [];
-  var depth = 0;
-  var i = 0;
-  while (i < tokens.length) {
-    var t = tokens[i];
-    if (t.type === 'open') {
-      
-      if (i + 2 < tokens.length && tokens[i+1].type === 'text' && tokens[i+2].type === 'close') {
-        
-        lines.push(indentStr(depth, indent) + t.value + tokens[i+1].value + tokens[i+2].value);
-        i += 3;
-        continue;
-      }
-      if (i + 3 < tokens.length && tokens[i+1].type === 'self' && tokens[i+2].type === 'close') {
-        lines.push(indentStr(depth, indent) + t.value + tokens[i+1].value + tokens[i+2].value);
-        i += 3;
-        continue;
-      }
-      
-      if (i + 4 < tokens.length &&
-          tokens[i+1].type === 'open' && tokens[i+2].type === 'text' &&
-          tokens[i+3].type === 'close' && tokens[i+4].type === 'close') {
-        lines.push(indentStr(depth, indent) + t.value + tokens[i+1].value + tokens[i+2].value + tokens[i+3].value + tokens[i+4].value);
-        i += 5;
-        continue;
-      }
-      lines.push(indentStr(depth, indent) + t.value);
-      depth++;
-      i++;
-    } else if (t.type === 'close') {
-      depth = Math.max(0, depth - 1);
-      lines.push(indentStr(depth, indent) + t.value);
-      i++;
-    } else {
-      lines.push(indentStr(depth, indent) + t.value);
-      i++;
-    }
-  }
-  return lines.join('\\n');
-}
-
-function indentStr(depth, indent) {
-  var s = '';
-  for (var i = 0; i < depth; i++) s += indent;
-  return s;
-}
+function formatJson(body, style, indent) { return TessraClientRuntime.formatJson(body, style, indent); }
+function formatXml(xml, style, indent) { return TessraClientRuntime.formatXml(xml, style, indent); }
 `;
 }
