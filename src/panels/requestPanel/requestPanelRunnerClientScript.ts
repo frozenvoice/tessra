@@ -265,12 +265,6 @@ function showRunner(msg) {
   runnerOverlay.querySelector('.js-runner-export-md')?.addEventListener('click', function() {
     vscode.postMessage({ type: 'exportCollectionRunReport', format: 'markdown' });
   });
-  runnerOverlay.querySelector('.js-runner-export-json')?.addEventListener('click', function() {
-    vscode.postMessage({ type: 'exportCollectionRunReport', format: 'json' });
-  });
-  runnerOverlay.querySelector('.js-runner-export-md')?.addEventListener('click', function() {
-    vscode.postMessage({ type: 'exportCollectionRunReport', format: 'markdown' });
-  });
   runnerOverlay.querySelector('.js-runner-close').addEventListener('click', function() {
     if (runnerOverlay) { runnerOverlay.remove(); runnerOverlay = null; }
   });

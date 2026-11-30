@@ -5,7 +5,7 @@
 | Layer | Command | What it proves |
 | --- | --- | --- |
 | Unit | `npm test` | Fast logic, localization, HTML contracts, CollectionRunner selection math |
-| UI E2E | `npm run test:e2e` | Real VS Code Electron + Tessra webview click paths / discoverability (**33 tests in 30 files**, including Collection Runner, WebSocket, Environment autosave, Default Headers save/apply, Auth Bearer, Scripts, Settings, Path Variables, narrow geometry, Body scroll ownership, keyboard navigation, immediate draft preservation, execution context isolation, HTML preview bundle/sanitization/CSP, History updates, response charsets, network deadlines, explicit secret variables, and incremental SSE responses) |
+| UI E2E | `npm run test:e2e` | Real VS Code Electron and Tessra webview flows, including Collection Runner assertions, WebSocket, Environment autosave, Default Headers, Auth, Scripts, Settings, Path Variables, narrow geometry, Body scrolling, keyboard navigation, draft and tab state, HTML and raster previews, History, response charsets, deadlines, secret variables, incremental SSE, and multipart uploads |
 | Manual | `docs/manual-e2e-checklist.md` | Visual quality, themes, OS quirks, Marketplace screenshots |
 
 Unit tests remain valuable. UI E2E does **not** replace them.
@@ -23,9 +23,9 @@ Credential redirect regressions use two loopback HTTP servers and only synthetic
 
 ```bash
 npm test                 # unit only (also used by npm run ci)
-npm run test:e2e         # stable VS Code UI E2E (33 tests in 30 files)
+npm run test:e2e         # stable VS Code UI E2E, including Runner
 npm run test:e2e:ui-regressions  # critical UI contracts (#18/#19/#20): narrow geometry + path occurrence resolution + body scroll ownership
-npm run test:e2e:runner  # focused Collection Runner suite (3 specs; same paths as stable)
+npm run test:e2e:runner  # focused Collection Runner specs from the stable suite
 npm run test:e2e:all     # stable suite then focused runner suite
 npm run test:e2e:ci      # CI stable suite
 npm run test:all         # unit + stable E2E
@@ -217,7 +217,7 @@ Pin a known-good desktop version with `VSCODE_E2E_VERSION` (default `1.99.3`). D
 3. Reuse `e2e/helpers/*` and the local fixture server.
 4. Use condition-based waits (`expect` / `waitFor` / server request log). No arbitrary `sleep(5000)`.
 5. Update this doc and mark automated rows in `docs/manual-e2e-checklist.md` when a manual item is covered.
-6. When changing Collection Runner UI, update `e2e/specs/runner/*` and keep the stable suite at **33 tests** (or intentionally adjust the count here).
+6. When changing Collection Runner UI, update `e2e/specs/runner/*`. Check discovery with `npm run test:e2e -- --list` and confirm the affected specs appear in the stable suite.
 7. Layout / variable-resolution / scroll-ownership regressions that users can see immediately should also stay in `npm run test:e2e:ui-regressions` (#18/#19/#20).
 
 ### Native file dialogs (`.env` import)

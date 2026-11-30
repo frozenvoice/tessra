@@ -21,7 +21,9 @@ export class RequestBodyService {
     binaryFilePath: string;
     headers: KeyValue[];
     vars: KeyValue[];
+    signal?: AbortSignal;
   }): Promise<PreparedRequestBody> {
+    this.throwIfAborted(options.signal);
     const headers = options.headers.map((header) => ({ ...header }));
     this.removeHeader(headers, 'content-length');
     const body = VariableService.resolve(options.body ?? '', options.vars);
@@ -36,9 +38,9 @@ export class RequestBodyService {
 
     switch (options.bodyType) {
       case 'formdata':
-        return this.prepareMultipartBody(headers, formData);
+        return this.prepareMultipartBody(headers, formData, options.signal);
       case 'binary':
-        return this.prepareBinaryBody(headers, binaryFilePath);
+        return this.prepareBinaryBody(headers, binaryFilePath, options.signal);
       default:
         return {
           data: body,
@@ -52,13 +54,15 @@ export class RequestBodyService {
 
   private static async prepareBinaryBody(
     headers: KeyValue[],
-    binaryFilePath: string
+    binaryFilePath: string,
+    signal?: AbortSignal
   ): Promise<PreparedRequestBody> {
     if (!binaryFilePath) {
       throw new Error('Binary body file path is empty.');
     }
 
-    const data = await fs.readFile(binaryFilePath);
+    const data = await fs.readFile(binaryFilePath, { signal });
+    this.throwIfAborted(signal);
     this.removeHeader(headers, 'content-length');
     if (!this.hasHeader(headers, 'content-type')) {
       headers.push({ key: 'Content-Type', value: 'application/octet-stream', enabled: true });
@@ -75,12 +79,14 @@ export class RequestBodyService {
 
   private static async prepareMultipartBody(
     headers: KeyValue[],
-    formData: FormDataField[]
+    formData: FormDataField[],
+    signal?: AbortSignal
   ): Promise<PreparedRequestBody> {
     const boundary = `----TessraClient${crypto.randomBytes(8).toString('hex')}`;
     const parts: Buffer[] = [];
 
     for (const field of formData) {
+      this.throwIfAborted(signal);
       this.validateMultipartHeaderValue('field name', field.key);
       if (field.type === 'file') {
         if (!field.value) {
@@ -89,7 +95,8 @@ export class RequestBodyService {
 
         const filename = path.basename(field.value);
         this.validateMultipartHeaderValue('filename', filename);
-        const fileBuffer = await fs.readFile(field.value);
+        const fileBuffer = await fs.readFile(field.value, { signal });
+        this.throwIfAborted(signal);
         const mimeType = this.inferMimeType(filename);
 
         parts.push(Buffer.from(`--${boundary}\r\n`, 'utf-8'));
@@ -130,6 +137,13 @@ export class RequestBodyService {
       resolvedFormData: formData,
       resolvedBinaryFilePath: '',
     };
+  }
+
+  private static throwIfAborted(signal?: AbortSignal): void {
+    if (!signal?.aborted) { return; }
+    const error = new Error('Request was canceled');
+    error.name = 'AbortError';
+    throw error;
   }
 
   private static hasHeader(headers: KeyValue[], key: string): boolean {

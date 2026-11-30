@@ -37,6 +37,7 @@ export interface PrepareExecutableRequestInput {
   settings: ResolvedRequestSettings;
   redactor: SecretRedactor;
   rejectWebSocketUrl?: boolean;
+  signal?: AbortSignal;
   onBeforePrepareBody?: (info: { method: HttpMethod; url: string }) => void;
 }
 
@@ -150,6 +151,7 @@ export async function prepareExecutableRequest(
     binaryFilePath: requestState.binaryFilePath ?? '',
     headers: finalHeaders,
     vars,
+    signal: input.signal,
   });
 
   const executedRequest = createScriptableRequest({

@@ -341,7 +341,8 @@ export class HttpService {
           }
 
           const contentType = Object.entries(responseHeaders).find(([key]) => key.toLowerCase() === 'content-type')?.[1] ?? '';
-          if (contentType.split(';')[0].trim().toLowerCase() === 'text/event-stream') {
+          const isSse = contentType.split(';')[0].trim().toLowerCase() === 'text/event-stream';
+          if (isSse) {
             const sse = new SseStream(
               { status: statusCode, statusText: res.statusMessage ?? '', headers: responseHeaders },
               startTime,
@@ -355,94 +356,64 @@ export class HttpService {
             sseRef = sse;
             sse.start();
             if (!isCurrentAttempt() || !checkDeadline()) { return; }
-            let wireSize = 0;
-            let decodedSize = 0;
-            let source: NodeJS.ReadableStream = res;
-
-            // 압축 응답도 EOF까지 기다리지 않고 해제한다. 각 중간 layer에도 크기 제한을 적용한다.
-            for (const encoding of HttpService.getContentEncodings(responseHeaders).reverse()) {
-              if (encoding === 'identity') { continue; }
-              let decoder: Transform;
-              switch (encoding) {
-                case 'gzip':
-                case 'x-gzip': decoder = zlib.createGunzip(); break;
-                case 'deflate': decoder = zlib.createInflate(); break;
-                case 'br': decoder = zlib.createBrotliDecompress(); break;
-                default: safeReject(new Error(`Unsupported content encoding: ${encoding}`)); return;
-              }
-              decoderRefs.push(decoder);
-              let layerSize = 0;
-              decoder.on('data', (chunk: Buffer) => {
-                if (!isCurrentAttempt() || !checkDeadline()) { return; }
-                layerSize += chunk.length;
-                if (layerSize > maxResponseSizeBytes) { safeReject(HttpService.createMaxSizeError(maxResponseSizeBytes)); }
-              });
-              decoder.on('error', (error) => {
-                if (isCurrentAttempt() && checkDeadline()) {
-                  safeReject(new Error(`Failed to decompress ${encoding} response: ${error.message}`));
-                }
-              });
-              source = source.pipe(decoder);
-            }
-
-            res.on('data', (chunk: Buffer) => {
-              if (!isCurrentAttempt() || !checkDeadline()) { return; }
-              wireSize += chunk.length;
-              sse.addWireBytes(chunk.length);
-              if (wireSize > maxResponseSizeBytes) { safeReject(HttpService.createMaxSizeError(maxResponseSizeBytes)); }
-            });
-            source.on('data', (chunk: Buffer) => {
-              if (!isCurrentAttempt() || !checkDeadline()) { return; }
-              decodedSize += chunk.length;
-              if (decodedSize > maxResponseSizeBytes) { safeReject(HttpService.createMaxSizeError(maxResponseSizeBytes)); return; }
-              sse.push(chunk);
-              checkDeadline();
-            });
-            source.on('end', () => {
-              if (!isCurrentAttempt() || !checkDeadline()) { return; }
-              safeResolve({
-                status: statusCode,
-                statusText: res.statusMessage ?? '',
-                headers: responseHeaders,
-                rawSetCookies: headerInfo.rawSetCookies,
-                body: '',
-                time: Date.now() - startTime,
-                size: decodedSize,
-              });
-            });
-            return;
           }
+          let wireSize = 0;
+          let decodedSize = 0;
+          let source: NodeJS.ReadableStream = res;
 
-          const chunks: Buffer[] = [];
-          let totalSize = 0;
+          // 일반 HTTP도 EOF 전에 압축을 해제하고 중간 layer와 최종 본문을 제한한다.
+          // HEAD/204/304의 representation 헤더는 전송되지 않은 본문을 압축 해제하라는 뜻이 아니다.
+          const encodings = currentMethod === 'HEAD' || statusCode === 204 || statusCode === 304
+            ? [] : HttpService.getContentEncodings(responseHeaders).reverse();
+          for (const encoding of encodings) {
+            if (encoding === 'identity') { continue; }
+            let decoder: Transform;
+            switch (encoding) {
+              case 'gzip':
+              case 'x-gzip': decoder = zlib.createGunzip(); break;
+              case 'deflate': decoder = zlib.createInflate(); break;
+              case 'br': decoder = zlib.createBrotliDecompress(); break;
+              default: safeReject(new Error(`Unsupported content encoding: ${encoding}`)); return;
+            }
+            decoderRefs.push(decoder);
+            let layerSize = 0;
+            decoder.on('data', (chunk: Buffer) => {
+              if (!isCurrentAttempt() || !checkDeadline()) { return; }
+              layerSize += chunk.length;
+              if (layerSize > maxResponseSizeBytes) { safeReject(HttpService.createMaxSizeError(maxResponseSizeBytes)); }
+            });
+            decoder.on('error', (error) => {
+              if (isCurrentAttempt() && checkDeadline()) {
+                safeReject(new Error(`Failed to decompress ${encoding} response: ${error.message}`));
+              }
+            });
+            source = source.pipe(decoder);
+          }
 
           res.on('data', (chunk: Buffer) => {
             if (!isCurrentAttempt() || !checkDeadline()) { return; }
-            totalSize += chunk.length;
-            if (maxResponseSizeBytes > 0 && totalSize > maxResponseSizeBytes) {
-              const error = new Error(`Response exceeded max size (${Math.ceil(maxResponseSizeBytes / 1024)} KB)`);
-              safeReject(error);
-              return;
-            }
-            chunks.push(chunk);
+            wireSize += chunk.length;
+            sseRef?.addWireBytes(chunk.length);
+            if (wireSize > maxResponseSizeBytes) { safeReject(HttpService.createMaxSizeError(maxResponseSizeBytes)); }
           });
-
-          res.on('end', () => {
+          const chunks: Buffer[] = [];
+          source.on('data', (chunk: Buffer) => {
             if (!isCurrentAttempt() || !checkDeadline()) { return; }
-            const rawBuffer = Buffer.concat(chunks);
-            let buffer: Buffer;
-            try {
-              buffer = HttpService.decodeResponseBody(rawBuffer, responseHeaders, maxResponseSizeBytes);
-            } catch (error: unknown) {
-              safeReject(error);
-              return;
+            decodedSize += chunk.length;
+            if (decodedSize > maxResponseSizeBytes) { safeReject(HttpService.createMaxSizeError(maxResponseSizeBytes)); return; }
+            if (sseRef) { sseRef.push(chunk); }
+            else { chunks.push(chunk); }
+            checkDeadline();
+          });
+          source.on('end', () => {
+            if (!isCurrentAttempt() || !checkDeadline()) { return; }
+            let decodedText: Pick<Response, 'body' | 'bodyBase64' | 'decodingWarning'> = { body: '' };
+            if (!sseRef) {
+              const buffer = Buffer.concat(chunks, decodedSize);
+              decodedText = HttpService.isBinaryContentType(contentType)
+                ? { body: buffer.toString('utf-8'), bodyBase64: buffer.toString('base64') }
+                : decodeResponseText(buffer, contentType);
             }
-            const contentType = responseHeaders['content-type'] ?? responseHeaders['Content-Type'] ?? '';
-            const isBinary = HttpService.isBinaryContentType(contentType);
-            const decodedText = isBinary
-              ? { body: buffer.toString('utf-8'), bodyBase64: buffer.toString('base64') }
-              : decodeResponseText(buffer, contentType);
-
             safeResolve({
               status: statusCode,
               statusText: res.statusMessage ?? '',
@@ -450,7 +421,7 @@ export class HttpService {
               rawSetCookies: headerInfo.rawSetCookies,
               ...decodedText,
               time: Date.now() - startTime,
-              size: buffer.length,
+              size: decodedSize,
             });
           });
         };
@@ -496,53 +467,7 @@ export class HttpService {
     if (!Number.isFinite(value) || (value ?? 0) <= 0) {
       return HttpService.DEFAULT_MAX_RESPONSE_SIZE_BYTES;
     }
-    return Math.floor(value as number);
-  }
-
-  private static decodeResponseBody(
-    buffer: Buffer,
-    headers: Record<string, string>,
-    maxResponseSizeBytes: number
-  ): Buffer {
-    const encodings = HttpService.getContentEncodings(headers);
-    let decoded = buffer;
-
-    for (const encoding of encodings.reverse()) {
-      if (encoding === 'identity') { continue; }
-      try {
-        switch (encoding) {
-          case 'gzip':
-          case 'x-gzip':
-            decoded = zlib.gunzipSync(decoded, { maxOutputLength: maxResponseSizeBytes });
-            break;
-          case 'deflate':
-            decoded = zlib.inflateSync(decoded, { maxOutputLength: maxResponseSizeBytes });
-            break;
-          case 'br':
-            decoded = zlib.brotliDecompressSync(decoded, { maxOutputLength: maxResponseSizeBytes });
-            break;
-          default:
-            throw new Error(`Unsupported content encoding: ${encoding}`);
-        }
-      } catch (error: unknown) {
-        if (HttpService.isMaxOutputLengthError(error)) {
-          throw HttpService.createMaxSizeError(maxResponseSizeBytes);
-        }
-        if (error instanceof Error && error.message.startsWith('Unsupported content encoding:')) {
-          throw error;
-        }
-        throw new Error(`Failed to decompress ${encoding} response: ${error instanceof Error ? error.message : String(error)}`);
-      }
-
-      if (decoded.length > maxResponseSizeBytes) {
-        throw HttpService.createMaxSizeError(maxResponseSizeBytes);
-      }
-    }
-
-    if (decoded.length > maxResponseSizeBytes) {
-      throw HttpService.createMaxSizeError(maxResponseSizeBytes);
-    }
-    return decoded;
+    return Math.max(1, Math.floor(value as number));
   }
 
   private static getContentEncodings(headers: Record<string, string>): string[] {
@@ -552,11 +477,6 @@ export class HttpService {
       .split(',')
       .map((item) => item.trim().toLowerCase())
       .filter(Boolean);
-  }
-
-  private static isMaxOutputLengthError(error: unknown): boolean {
-    const message = error instanceof Error ? error.message : String(error);
-    return /maxoutputlength|buffer too large|cannot create a buffer/i.test(message);
   }
 
   private static createMaxSizeError(maxResponseSizeBytes: number): Error {

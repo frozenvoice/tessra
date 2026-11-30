@@ -171,6 +171,7 @@ export class CollectionRunner {
   private activeRunId = 0;
   private stoppedRunIds = new Set<number>();
   private currentCollectionRequest: SendHandle | null = null;
+  private currentCollectionPreparationAbort: AbortController | null = null;
   private currentCollectionDelayCancel: (() => void) | null = null;
   private lastCollectionRunRequests: Array<{ name: string; request: Request }> = [];
   private lastCollectionRunName: string | null = null;
@@ -224,13 +225,14 @@ export class CollectionRunner {
       ...this.lastCollectionRunOptions,
       iterations: 1,
     });
-    this.lastCollectionRunBaseName = baseName;
   }
 
   stop(): void {
     this.collectionRunAbort = true;
     this.stoppedRunIds.add(this.activeRunId);
     this.currentCollectionRequest?.abort();
+    this.currentCollectionPreparationAbort?.abort();
+    this.currentCollectionPreparationAbort = null;
     this.currentCollectionDelayCancel?.();
     this.currentCollectionDelayCancel = null;
   }
@@ -277,17 +279,19 @@ export class CollectionRunner {
     const options = normalizeCollectionRunnerOptions(rawOptions);
     this.lastCollectionRunOptions = options;
     this.lastCollectionRunName = name;
-    this.lastCollectionRunRequests = requests.map(({ name: requestName, request }) => ({
+    requests = requests.map(({ name: requestName, request }) => ({
       name: requestName,
       request: {
         ...request,
         headers: cloneKeyValues(request.headers ?? []),
         params: cloneAllKeyValues(request.params ?? []),
+        pathVariableOverrides: request.pathVariableOverrides?.map(override => ({ ...override })),
         formData: cloneFormDataFields(request.formData ?? []),
         auth: JSON.parse(JSON.stringify(request.auth ?? { type: 'none' })),
         scripts: request.scripts ? { ...request.scripts } : undefined,
       },
     }));
+    this.lastCollectionRunRequests = requests;
     const collectionTotal = selectionTotals?.collectionTotal ?? requests.length;
     const selectedTotal = selectionTotals?.selectedTotal ?? requests.length;
     this.host.postMessage({
@@ -499,9 +503,11 @@ export class CollectionRunner {
     let time = 0;
     let tests: ScriptTestResult[] = [];
     const isStopped = () => this.isRunStopped(input.runId) || !this.host.isExecutionContextCurrent(input.context);
+    const preparationAbort = new AbortController();
 
     try {
       if (isStopped()) { return null; }
+      this.currentCollectionPreparationAbort = preparationAbort;
       if (isWebSocketCollectionRequest(req)) {
         throw new Error(LocalizationService.t('panel.runnerWebSocketUnsupported'));
       }
@@ -526,6 +532,7 @@ export class CollectionRunner {
       }
 
       const prepared = await prepareExecutableRequest({
+        signal: preparationAbort.signal,
         requestState,
         initialMethod,
         pathVariableOverrides: req.pathVariableOverrides,
@@ -702,6 +709,9 @@ export class CollectionRunner {
       } else if (err instanceof RequestTimeoutError) { response = null; }
       error = secretDiagnostic(err, redactor);
     } finally {
+      if (this.currentCollectionPreparationAbort === preparationAbort) {
+        this.currentCollectionPreparationAbort = null;
+      }
       if (input.runId === this.activeRunId) { this.currentCollectionRequest = null; }
       if (!isStopped() && settings.saveToHistory && historyRequest) {
         this.host.saveToHistory(

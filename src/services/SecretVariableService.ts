@@ -93,10 +93,17 @@ export class SecretVariableService {
     if (!variable.secretRef) { throw new SecretVariableError('not-found', variable.key); }
     if (typeof value !== 'string') { throw new SecretVariableError('verification-failed', variable.key); }
     const newReference = { id: randomUUID() };
-    await this.storeVerified(secretStorageKey(scope, variable, newReference.id), value, variable.key);
+    const newKey = secretStorageKey(scope, variable, newReference.id);
     const next = variables.map((entry) => ({ ...entry }));
     next[index] = { ...variable, value: '', secretRef: newReference };
-    this.save(scope, variables, next, variable.key);
+    try {
+      await this.storeVerified(newKey, value, variable.key);
+      this.save(scope, variables, next, variable.key);
+    } catch (error: unknown) {
+      // 아직 어느 JSON 참조에도 연결되지 않은 새 입력은 실패 시 정확한 키만 정리한다.
+      await this.deleteExact(newKey, variable.key);
+      throw error;
+    }
     // 교체는 이전 참조를 삭제하지 않는다. 과거 복원 사본과 다른 실행이 사용할 수 있다.
   }
 
@@ -107,11 +114,32 @@ export class SecretVariableService {
 
   private async removeNow(scope: SecretVariableScope, variableId: string): Promise<void> {
     const { variables, variable } = this.read(scope, variableId);
-    // 사용자 명시 삭제로 지정된 행의 정확한 참조만 정리한다.
+    const references: Array<{ key: string; value: string | undefined }> = [];
     for (const reference of [variable.secretPendingRef, variable.secretRef]) {
-      if (reference) { await this.deleteExact(secretStorageKey(scope, variable, reference.id), variable.key); }
+      if (!reference) { continue; }
+      const key = secretStorageKey(scope, variable, reference.id);
+      let value: string | undefined;
+      try { value = await this.secrets.get(key); }
+      catch { throw new SecretVariableError('unavailable', variable.key); }
+      references.push({ key, value });
     }
-    this.save(scope, variables, variables.filter((entry) => entry.id !== variableId), variable.key);
+    // 사용자 명시 삭제로 지정된 행의 정확한 참조만 정리한다.
+    const attempted: typeof references = [];
+    try {
+      for (const reference of references) {
+        attempted.push(reference);
+        await this.deleteExact(reference.key, variable.key);
+      }
+      this.save(scope, variables, variables.filter((entry) => entry.id !== variableId), variable.key);
+    } catch (error: unknown) {
+      // JSON 저장 실패나 동시 수정 시 살아 있는 참조의 값을 복원한다.
+      for (const reference of attempted) {
+        if (reference.value !== undefined) {
+          await this.storeVerified(reference.key, reference.value, variable.key);
+        }
+      }
+      throw error;
+    }
   }
 
   private serialize(scope: SecretVariableScope, variableId: string, operation: () => Promise<void>): Promise<void> {

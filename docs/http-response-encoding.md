@@ -1,6 +1,6 @@
 # HTTP response encoding
 
-Tessra assembles response bytes, decompresses supported Content-Encoding layers, and then decodes text. The response size remains the decompressed byte count. Compressed and decompressed size limits both remain enforced. Binary responses retain their existing body/base64 handling.
+Tessra decompresses supported Content-Encoding layers as bytes arrive. It stops the response as soon as the wire bytes or the output of any layer exceed the configured size limit. After the stream ends, Tessra decodes text and reports the decompressed byte count. HEAD, 204 and 304 responses can carry encoding metadata with an empty body.
 
 ## Charset selection
 

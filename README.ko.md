@@ -225,6 +225,7 @@ pm.environment.set("sessionKey", String(body.key));
 - Copy as cURL
 - 클립보드 cURL 가져오기(`Tessra: Import cURL from Clipboard`) 및 여러 줄 cURL 줄 연속(`\`, PowerShell `` ` ``, CRLF/LF) 지원
 - OpenAPI 3.x / Swagger 2.0 JSON 및 안전 부분집합 YAML(`.yaml` / `.yml`) 가져오기 (앵커/별칭 및 외부 원격 `$ref` 차단)
+- YAML에 중복된 매핑 키가 있으면 해당 줄을 표시합니다. 중복을 수정한 뒤 다시 가져올 수 있습니다.
 - `/users/{userId}` 같은 OpenAPI path parameter는 `/users/{{userId}}` 형태의 Tessra placeholder로 가져오기
 - Tessra JSON collection import
 - 컬렉션, 환경, 기본 헤더, 변수, 활성 환경 상태를 묶은 Tessra 워크스페이스 백업 export / import
@@ -238,7 +239,7 @@ Command Palette에서 `Tessra: Export Workspace Backup`과 `Tessra: Import Works
 
 워크스페이스 변수는 Tessra 백업에 보존되지만, 요청 전송 시 `{{variable}}` 치환은 활성 환경의 변수를 기준으로 동작합니다.
 
-가져오기는 현재 활성 프로필의 데이터를 백업 내용으로 교체합니다. merge import가 아닙니다. 복원하기 전 기존 데이터는 `globalStorage/backups/tessra-preimport-YYYYMMDD-HHmmss.tessra-backup.json` 위치에 자동으로 사전 백업됩니다.
+가져오기는 현재 활성 프로필의 데이터를 백업 내용으로 교체합니다. Tessra는 먼저 기존 데이터를 `globalStorage/backups/tessra-preimport-YYYYMMDD-HHmmss.tessra-backup.json`에 저장합니다. 파일 교체가 실패하면 원래 파일 복구를 시도합니다. 원본 프로필에서 신뢰한 요청 스크립트도 복원 후 요청 탭에서 다시 신뢰해야 실행할 수 있습니다.
 
 Workspace Backup / Restore v1에는 요청 히스토리와 열린 탭 / 탭 상태가 포함되지 않습니다. 명시적으로 보호한 변수는 진행 중 변환을 포함해 참조만 내보냅니다. 가져오기/복원은 같은 PC에서도 새 참조를 만들고 비밀값 입력 필요 상태로 남깁니다. Postman 환경 export에는 이를 위한 Tessra 참조 metadata를 유지합니다. 평문 변수·직접 입력한 Authorization 헤더 등에는 여전히 민감정보가 들어갈 수 있으므로 안전하게 보관하세요. 보호 기능은 과거 백업·export·history나 다른 사본을 검색하거나 자동 삭제하지 않습니다.
 

@@ -422,6 +422,9 @@ export class RequestPanel {
     if (!isIncomingWebviewMessage(message)) { return; }
     if (this.isDisposed || this.storageProfileName !== RequestPanel.storage.getWorkspaceProfileName()) { return; }
     if ((message as { sessionId?: unknown }).sessionId !== this.webviewSessionId) { return; }
+    const sessionId = this.webviewSessionId;
+    const canReply = () => !this.isDisposed && this.webviewSessionId === sessionId
+      && this.storageProfileName === RequestPanel.storage.getWorkspaceProfileName();
     // Restore saved state after the webview finishes initializing.
     if (message.type === 'webviewReady') {
       this.webviewReady = true;
@@ -497,6 +500,7 @@ export class RequestPanel {
           webSocketKeepAliveIntervalSeconds: message.webSocketKeepAliveIntervalSeconds ?? 30,
           webSocketKeepAliveMessage: message.webSocketKeepAliveMessage ?? 'ping',
         });
+        if (!canReply()) { break; }
         this.postMessage({
           type: MessageType.SaveRequestResult,
           saved: !!result,
@@ -535,6 +539,7 @@ export class RequestPanel {
         break;
       case MessageType.SaveResponseBody: {
         const bodySaved = await this.saveResponseBody(message.body, message.contentType, message.bodyBase64);
+        if (!canReply()) { break; }
         this.postMessage({ type: MessageType.SaveResponseBodyResult, saved: bodySaved });
         break;
       }
@@ -563,7 +568,7 @@ export class RequestPanel {
         break;
       case MessageType.SaveTabState:
       case MessageType.UpdateTabDraft: {
-        const state = RequestPanel.storage.validateTabState({ tabs: message.tabs ?? [], activeIndex: message.activeIndex ?? 0, compareSettings: message.compareSettings });
+        const state = RequestPanel.storage.validateTabState(message);
         if (state) {
           this.latestTabDraft = state;
           if (message.type === MessageType.SaveTabState) {
@@ -632,6 +637,7 @@ export class RequestPanel {
           canSelectMany: false,
           openLabel: LocalizationService.t('panel.selectFile'),
         });
+        if (!canReply()) { break; }
         this.postMessage({
           type: MessageType.PickFileResult,
           target: message.target,

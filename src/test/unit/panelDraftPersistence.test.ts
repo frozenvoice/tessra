@@ -12,6 +12,7 @@ interface DraftPanel {
   latestTabDraft: StoredTabState | null;
   pendingRestore: StoredTabState | null;
   pendingFlushResolvers: Map<string, (error?: Error) => void>;
+  webviewSessionId: string;
   flushTabStateNow(): Promise<void>;
   handleMessage(message: unknown): Promise<void>;
   dispose(): void;
@@ -26,17 +27,20 @@ describe('RequestPanel draft persistence', () => {
   let panel: DraftPanel;
   let posted: Array<{ type: string; requestId: string }>;
   let errors: string[];
+  let pickFile: () => Promise<unknown>;
   const draft = (url: string): StoredTabState => ({ tabs: [{ name: 'Draft', method: 'GET', url, headers: [], params: [], body: '', bodyType: 'none', auth: { type: 'none' }, timeout: 0 }], activeIndex: 0 });
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'tessra-panel-draft-'));
     profile = 'default'; posted = []; errors = [];
+    pickFile = async () => undefined;
     const loader = Module as unknown as { _load: (...args: unknown[]) => unknown };
     const originalLoad = loader._load;
     loader._load = function(name: unknown, ...args: unknown[]) {
       if (name === 'vscode') {
         return { workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
-          window: { showWarningMessage() {}, showErrorMessage: (message: string) => errors.push(message) } };
+          window: { showWarningMessage() {}, showErrorMessage: (message: string) => errors.push(message),
+            showOpenDialog: () => pickFile() } };
       }
       return originalLoad.apply(this, [name, ...args]);
     };
@@ -131,4 +135,53 @@ describe('RequestPanel draft persistence', () => {
     await rejected;
     assert.strictEqual(panel.pendingFlushResolvers.size, 0);
   });
+
+  for (const type of [MessageType.SaveTabState, MessageType.UpdateTabDraft]) {
+    it(`preserves the current draft when ${type} is missing its tabs payload`, async () => {
+      storage.saveTabState(draft('/disk').tabs, 0);
+      await assert.rejects(panel.handleMessage({ type, sessionId: 'session', activeIndex: 0 }), /tabs/);
+      assert.strictEqual(storage.getTabState()?.tabs[0].url, '/disk');
+      assert.strictEqual(panel.latestTabDraft?.tabs[0].url, '/latest');
+    });
+  }
+
+  it('still persists an explicit empty tab list', async () => {
+    await panel.handleMessage({ type: MessageType.SaveTabState, sessionId: 'session', tabs: [], activeIndex: 0 });
+    assert.deepStrictEqual(storage.getTabState()?.tabs, []);
+  });
+
+  for (const type of [MessageType.SaveRequest, MessageType.SaveResponseBody, MessageType.PickFile] as const) {
+    it(`delivers a completed ${type} result to the current session`, async () => {
+      Panel.collectionProvider = { saveRequest: async () => ({ requestId: 'saved', name: 'Saved' }) } as never;
+      Object.assign(panel, { saveResponseBody: async () => true });
+      pickFile = async () => [{ fsPath: '/chosen.txt' }];
+      await panel.handleMessage({ type, sessionId: 'session', target: 'binary', body: '',
+        contentType: 'text/plain', method: 'GET', url: 'https://example.test/' });
+      const resultTypes = {
+        [MessageType.SaveRequest]: MessageType.SaveRequestResult,
+        [MessageType.SaveResponseBody]: MessageType.SaveResponseBodyResult,
+        [MessageType.PickFile]: MessageType.PickFileResult,
+      };
+      assert.strictEqual(posted.length, 1);
+      assert.strictEqual(posted[0].type, resultTypes[type]);
+    });
+
+    for (const invalidate of ['session', 'profile']) {
+      it(`discards a delayed ${type} result after the ${invalidate} changes`, async () => {
+        let complete!: (value: unknown) => void;
+        const pending = new Promise<unknown>(resolve => { complete = resolve; });
+        Panel.collectionProvider = { saveRequest: () => pending } as never;
+        Object.assign(panel, { saveResponseBody: () => pending });
+        pickFile = () => pending;
+        const handled = panel.handleMessage({ type, sessionId: 'session', target: 'binary', body: '',
+          contentType: 'text/plain', method: 'GET', url: 'https://example.test/' });
+        if (invalidate === 'session') { panel.webviewSessionId = 'replacement-session'; }
+        else { profile = 'replacement-profile'; }
+        complete(type === MessageType.SaveRequest ? { requestId: 'old-request', name: 'Old' }
+          : type === MessageType.PickFile ? [{ fsPath: '/old-profile.txt' }] : true);
+        await handled;
+        assert.deepStrictEqual(posted, []);
+      });
+    }
+  }
 });

@@ -6,6 +6,45 @@ import { RequestBodyService } from '../../services/RequestBodyService';
 import { KeyValue } from '../../models/types';
 
 describe('RequestBodyService', () => {
+  for (const bodyType of ['binary', 'formdata'] as const) {
+    it(`준비가 이미 취소된 ${bodyType} 파일을 읽지 않는다`, async () => {
+      const tempFile = path.join(os.tmpdir(), `tessra-canceled-body-${bodyType}.txt`);
+      fs.writeFileSync(tempFile, 'synthetic-file-content');
+      const controller = new AbortController();
+      controller.abort();
+      try {
+        await assert.rejects(RequestBodyService.prepare({
+          bodyType, body: '', headers: [], vars: [], binaryFilePath: tempFile,
+          formData: [{ id: 'file', key: 'file', value: tempFile, enabled: true, type: 'file' }],
+          signal: controller.signal,
+        }), { name: 'AbortError' });
+      } finally { fs.unlinkSync(tempFile); }
+    });
+  }
+
+  it('multipart 첫 파일 읽기 도중 취소하면 다음 파일을 읽지 않는다', async () => {
+    const promiseFs = require('fs/promises') as typeof import('fs/promises');
+    const original = promiseFs.readFile;
+    const controller = new AbortController();
+    const filesRead: string[] = [];
+    promiseFs.readFile = (async (...args: Parameters<typeof original>) => {
+      assert.strictEqual((args[1] as { signal?: AbortSignal }).signal, controller.signal);
+      filesRead.push(String(args[0]));
+      controller.abort();
+      return Buffer.from('synthetic-first-file');
+    }) as typeof original;
+    try {
+      await assert.rejects(RequestBodyService.prepare({
+        bodyType: 'formdata', body: '', headers: [], vars: [], binaryFilePath: '',
+        formData: ['first.txt', 'second.txt'].map((value, i) => ({
+          id: String(i), key: String(i), value, enabled: true, type: 'file' as const,
+        })),
+        signal: controller.signal,
+      }), { name: 'AbortError' });
+      assert.deepStrictEqual(filesRead, ['first.txt']);
+    } finally { promiseFs.readFile = original; }
+  });
+
   it('form-data 텍스트와 파일을 multipart 바디로 준비한다', async () => {
     const tempFile = path.join(os.tmpdir(), `tessra-formdata-${Date.now()}.txt`);
     fs.writeFileSync(tempFile, 'file-content', 'utf-8');

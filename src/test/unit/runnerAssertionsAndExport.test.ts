@@ -44,6 +44,38 @@ function makeRequest(id: string, name: string, url: string, testScript: string):
 }
 
 describe('Phase 4-3 Runner per-assertion details & JSON/Markdown export', () => {
+  it('sends one report export message for each JSON or Markdown button click', () => {
+    const posted: unknown[] = [];
+    const buttons = new Map<string, { click(): void }>();
+    const overlay = {
+      className: '', innerHTML: '', remove() {},
+      querySelector(selector: string) {
+        const listeners: Array<() => void> = [];
+        const button = buttons.get(selector);
+        if (button) { return button; }
+        const element = {
+          addEventListener(_event: string, listener: () => void) { listeners.push(listener); },
+          click() { listeners.forEach(listener => listener.call(element)); },
+        };
+        buttons.set(selector, element);
+        return element;
+      },
+    };
+    const context = vm.createContext({
+      document: { createElement: () => overlay, body: { appendChild() {} } },
+      vscode: { postMessage: (message: unknown) => posted.push(message) },
+      escapeHtml: String, tr: String, tf: String,
+    });
+    vm.runInContext(getRequestPanelRunnerClientScript(), context);
+    vm.runInContext('showRunner({ name: "Synthetic", total: 1 })', context);
+    buttons.get('.js-runner-export-json')!.click();
+    buttons.get('.js-runner-export-md')!.click();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(posted)), [
+      { type: 'exportCollectionRunReport', format: 'json' },
+      { type: 'exportCollectionRunReport', format: 'markdown' },
+    ]);
+  });
+
   it('redacts userinfo and secret query params in exported URLs without breaking variable tokens', () => {
     assert.strictEqual(
       redactRunnerReportUrl('https://alice:hunter2@api.example.com/v1/data?api_key=secret-123&page=2&token=tok_xyz'),

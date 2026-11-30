@@ -19,6 +19,11 @@ interface CollectionFilter {
   types: string[];
 }
 
+interface SaveTarget {
+  targetId: string;
+  targetType: 'collection' | 'folder';
+}
+
 // 컬렉션 TreeView 프로바이더 (드래그앤드롭 지원)
 export class CollectionTreeProvider
   implements vscode.TreeDataProvider<CollectionNode>, vscode.TreeDragAndDropController<CollectionNode>
@@ -265,6 +270,17 @@ export class CollectionTreeProvider
       return;
     }
 
+    const destination = target.kind === 'request'
+      ? this.findParentList(collections, target.item.id)
+      : this.getTargetItems(collections, {
+        targetType: target.kind,
+        targetId: target.kind === 'collection' ? target.collection.id : target.item.id,
+      });
+    if (!destination) {
+      vscode.window.showWarningMessage(LocalizationService.t('collection.targetChanged'));
+      return;
+    }
+
     // 드래그된 항목들 수집 후 원래 위치에서 제거
     const draggedItems: CollectionItem[] = [];
     for (const id of draggedIds) {
@@ -273,21 +289,10 @@ export class CollectionTreeProvider
     }
     if (draggedItems.length === 0) { return; }
 
-    // 드롭 대상에 삽입
-    if (target.kind === 'collection') {
-      const col = collections.find((c) => c.id === target.collection.id);
-      if (col) { col.items.push(...draggedItems); }
-    } else if (target.kind === 'folder') {
-      const folder = this.findItem(collections, target.item.id);
-      if (folder?.children) { folder.children.push(...draggedItems); }
-    } else if (target.kind === 'request') {
-      // 요청 옆에 드롭 → 같은 부모에 그 요청 바로 뒤에 삽입
-      const parent = this.findParentList(collections, target.item.id);
-      if (parent) {
-        const idx = parent.findIndex((i) => i.id === target.item.id);
-        parent.splice(idx + 1, 0, ...draggedItems);
-      }
-    }
+    const index = target.kind === 'request'
+      ? destination.findIndex(item => item.id === target.item.id) + 1
+      : destination.length;
+    destination.splice(index, 0, ...draggedItems);
 
     this.storage.saveCollections(collections);
     this.refresh();
@@ -296,11 +301,12 @@ export class CollectionTreeProvider
   // === CRUD 메서드 ===
 
   async createCollection(): Promise<void> {
+    const profileId = this.storage.getWorkspaceProfileId();
     const name = await vscode.window.showInputBox({
       prompt: LocalizationService.t('collection.name.prompt'),
       placeHolder: LocalizationService.t('collection.name.placeholder'),
     });
-    if (!name) { return; }
+    if (!name || this.storage.getWorkspaceProfileId() !== profileId) { return; }
 
     const collections = this.storage.getCollections();
     collections.push({ id: this.generateId(), name, items: [] });
@@ -309,11 +315,12 @@ export class CollectionTreeProvider
   }
 
   async createFolder(node: CollectionNode): Promise<void> {
+    const profileId = this.storage.getWorkspaceProfileId();
     const name = await vscode.window.showInputBox({
       prompt: LocalizationService.t('folder.name.prompt'),
       placeHolder: LocalizationService.t('folder.name.placeholder'),
     });
-    if (!name) { return; }
+    if (!name || this.storage.getWorkspaceProfileId() !== profileId) { return; }
 
     const collections = this.storage.getCollections();
     const folder: CollectionItem = {
@@ -411,6 +418,7 @@ export class CollectionTreeProvider
       return null;
     }
 
+    const profileId = this.storage.getWorkspaceProfileId();
     const picks = this.buildPickList(collections);
     const selected = await vscode.window.showQuickPick(picks, { placeHolder: LocalizationService.t('collection.chooseSaveTarget') });
     if (!selected) { return null; }
@@ -459,17 +467,7 @@ export class CollectionTreeProvider
       },
     };
 
-    if (selected.targetType === 'collection') {
-      const col = collections.find((c) => c.id === selected.targetId);
-      col?.items.push(newItem);
-    } else {
-      const folder = this.findItem(collections, selected.targetId);
-      folder?.children?.push(newItem);
-    }
-
-    this.storage.saveCollections(collections);
-    this.refresh();
-    vscode.window.showInformationMessage(LocalizationService.t('collection.saved', { name }));
+    if (!this.appendToSelectedTarget(profileId, selected, newItem)) { return null; }
     return { requestId: newRequestId, name };
   }
 
@@ -494,9 +492,10 @@ export class CollectionTreeProvider
   }
 
   async rename(node: CollectionNode): Promise<void> {
+    const profileId = this.storage.getWorkspaceProfileId();
     const currentName = node.kind === 'collection' ? node.collection.name : node.item.name;
     const newName = await vscode.window.showInputBox({ prompt: LocalizationService.t('collection.rename.prompt'), value: currentName });
-    if (!newName || newName === currentName) { return; }
+    if (!newName || newName === currentName || this.storage.getWorkspaceProfileId() !== profileId) { return; }
 
     const collections = this.storage.getCollections();
     if (node.kind === 'collection') {
@@ -516,11 +515,12 @@ export class CollectionTreeProvider
   }
 
   async delete(node: CollectionNode): Promise<void> {
+    const profileId = this.storage.getWorkspaceProfileId();
     const name = node.kind === 'collection' ? node.collection.name : node.item.name;
     const confirm = await vscode.window.showWarningMessage(
       LocalizationService.t('collection.delete.confirm', { name }), { modal: true }, LocalizationService.t('warn.delete')
     );
-    if (confirm !== LocalizationService.t('warn.delete')) { return; }
+    if (confirm !== LocalizationService.t('warn.delete') || this.storage.getWorkspaceProfileId() !== profileId) { return; }
 
     const collections = this.storage.getCollections();
     if (node.kind === 'collection') {
@@ -567,6 +567,7 @@ export class CollectionTreeProvider
       return;
     }
 
+    const profileId = this.storage.getWorkspaceProfileId();
     const picks = this.buildPickList(collections);
     const selected = await vscode.window.showQuickPick(picks, { placeHolder: LocalizationService.t('collection.chooseCopyTarget') });
     if (!selected) { return; }
@@ -583,17 +584,34 @@ export class CollectionTreeProvider
       clone.request.name = name;
     }
 
-    if (selected.targetType === 'collection') {
-      const col = collections.find((c) => c.id === selected.targetId);
-      col?.items.push(clone);
-    } else {
-      const folder = this.findItem(collections, selected.targetId);
-      folder?.children?.push(clone);
-    }
+    this.appendToSelectedTarget(profileId, selected, clone);
+  }
 
+  private getTargetItems(collections: Collection[], target: SaveTarget): CollectionItem[] | undefined {
+    if (target.targetType === 'collection') {
+      return collections.find(c => c.id === target.targetId)?.items;
+    }
+    const folder = this.findItem(collections, target.targetId);
+    return folder?.type === 'folder' ? folder.children : undefined;
+  }
+
+  private appendToSelectedTarget(profileId: string, target: SaveTarget, item: CollectionItem): boolean {
+    if (this.storage.getWorkspaceProfileId() !== profileId) {
+      vscode.window.showWarningMessage(LocalizationService.t('collection.targetChanged'));
+      return false;
+    }
+    // 입력창이 열린 동안 다른 요청이 저장되거나 대상이 사라질 수 있다.
+    const collections = this.storage.getCollections();
+    const items = this.getTargetItems(collections, target);
+    if (!items) {
+      vscode.window.showWarningMessage(LocalizationService.t('collection.targetChanged'));
+      return false;
+    }
+    items.push(item);
     this.storage.saveCollections(collections);
     this.refresh();
-    vscode.window.showInformationMessage(LocalizationService.t('collection.saved', { name }));
+    vscode.window.showInformationMessage(LocalizationService.t('collection.saved', { name: item.name }));
+    return true;
   }
 
   // 항목을 깊은 복사하고 모든 ID를 새로 생성
@@ -613,8 +631,8 @@ export class CollectionTreeProvider
 
   private buildPickList(
     collections: Collection[]
-  ): (vscode.QuickPickItem & { targetId: string; targetType: 'collection' | 'folder' })[] {
-    const result: (vscode.QuickPickItem & { targetId: string; targetType: 'collection' | 'folder' })[] = [];
+  ): (vscode.QuickPickItem & SaveTarget)[] {
+    const result: (vscode.QuickPickItem & SaveTarget)[] = [];
     for (const col of collections) {
       result.push({ label: `$(folder-library) ${col.name}`, targetId: col.id, targetType: 'collection' });
       this.addFolderPicks(col.items, col.name, result);
@@ -624,7 +642,7 @@ export class CollectionTreeProvider
 
   private addFolderPicks(
     items: CollectionItem[], prefix: string,
-    result: (vscode.QuickPickItem & { targetId: string; targetType: 'collection' | 'folder' })[]
+    result: (vscode.QuickPickItem & SaveTarget)[]
   ): void {
     for (const item of items) {
       if (item.type === 'folder') {

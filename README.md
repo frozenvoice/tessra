@@ -225,6 +225,7 @@ Then use `{{sessionKey}}` in request 2.
 - cURL import from Clipboard (`Tessra: Import cURL from Clipboard`) or Command Palette input with multiline continuation support (Bash `\`, PowerShell `` ` ``, CRLF/LF)
 - OpenAPI 3.x / Swagger 2.0 JSON and safe-subset YAML (`.yaml` / `.yml`) import (anchors/aliases and external remote `$ref` excluded)
 - OpenAPI path parameters such as `/users/{userId}` import as Tessra placeholders like `/users/{{userId}}`
+- YAML import reports the line of a duplicate mapping key so you can correct it before importing.
 - Tessra JSON collection import
 - Tessra workspace backup export / import for collections, environments, default headers, variables, and active environment state
 - Postman collection import / export
@@ -237,7 +238,7 @@ Use `Tessra: Export Workspace Backup` and `Tessra: Import Workspace Backup` from
 
 Workspace variables are preserved in Tessra backups, but request variable resolution is driven by the active environment.
 
-Import replaces data in the current active profile with the backup contents; it is not a merge import. Before restoring, Tessra automatically writes a pre-import backup under `globalStorage/backups/tessra-preimport-YYYYMMDD-HHmmss.tessra-backup.json`.
+Import replaces data in the active profile. Tessra first saves the current data under `globalStorage/backups/tessra-preimport-YYYYMMDD-HHmmss.tessra-backup.json`. If a file replacement fails, Tessra attempts to restore the original files. Restored request scripts require explicit trust in the request tab, including scripts you previously trusted in the source profile.
 
 Workspace Backup / Restore v1 does not include request history or open tabs / tab state. Explicitly protected variables export only references, including pending conversions. Import/restore creates fresh references and leaves their values needing input, even on the same machine. Postman environment exports retain Tessra reference metadata for this purpose. Plain variables, literal Authorization headers, and other unprotected values can still contain sensitive data; store backups securely. Protection does not scan or remove earlier backups, exports, history, or other copies.
 

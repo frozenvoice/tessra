@@ -4,6 +4,7 @@ import { expect, test } from '../../fixtures';
 import { fillUrl, openNewRequestPanel, runCollectionFromSidebar, setScriptEditors } from '../../helpers/webview';
 
 test.describe('E2E #10 Collection Runner assertion breakdown & export controls', () => {
+  test.use({ userSettings: { 'window.dialogStyle': 'custom', 'files.simpleDialog.enable': true } });
   test('renders per-assertion pass/fail details on click and exposes JSON/Markdown export actions after completion', async ({
     tessra,
   }) => {
@@ -52,6 +53,26 @@ test.describe('E2E #10 Collection Runner assertion breakdown & export controls',
     await expect(assertions).toHaveCount(2);
     await expect(assertions.nth(0)).toContainText('returns 200');
     await expect(assertions.nth(1)).toContainText('fails intentionally');
+
+    for (const format of ['json', 'md'] as const) {
+      const destination = path.join(tessra.workspaceDir, `runner-report.${format}`);
+      await runnerFrame.getByTestId(`runner-export-${format}`).click();
+      const saveInput = tessra.page.locator('.quick-input-widget .input');
+      await expect(saveInput).toBeVisible();
+      await saveInput.fill(destination);
+      await saveInput.press('Enter');
+      await expect.poll(() => fs.existsSync(destination)).toBe(true);
+      await expect(saveInput).not.toBeVisible();
+      const report = fs.readFileSync(destination, 'utf8');
+      if (format === 'json') {
+        const parsed = JSON.parse(report);
+        expect(parsed.failed).toBe(1);
+        expect(parsed.results[0].tests).toHaveLength(2);
+      } else {
+        expect(report).toContain('[PASS] returns 200');
+        expect(report).toContain('[FAIL] fails intentionally');
+      }
+    }
 
     await runnerFrame.getByTestId('runner-close').click();
   });

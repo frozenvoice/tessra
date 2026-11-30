@@ -79,9 +79,10 @@ export class RequestExecutor {
     const requestStartedAt = normalizeEpochMs(message.requestStartedAt) ?? Date.now();
     let currentHandle: SendHandle | null = null;
     let cancelDelay: (() => void) | null = null;
+    const preparationAbort = new AbortController();
     this.activeRequests.set(tabId, {
       runId,
-      abort: () => { currentHandle?.abort(); cancelDelay?.(); },
+      abort: () => { preparationAbort.abort(); currentHandle?.abort(); cancelDelay?.(); },
     });
     const canPublish = () => this.isCurrentRun(tabId, runId) && this.host.isExecutionContextCurrent(context);
     const wasCanceled = () => this.canceledRequestRuns.has(runKey) || !canPublish();
@@ -150,6 +151,7 @@ export class RequestExecutor {
           vars,
           settings,
           redactor,
+          signal: preparationAbort.signal,
         });
       } catch (err: unknown) {
         if (wasCanceled()) { publishCancellation(); return; }
@@ -157,12 +159,12 @@ export class RequestExecutor {
         return;
       }
 
+      if (wasCanceled()) { publishCancellation(); return; }
+
       if (!prepared.ok) {
         this.postTimedResponseError(tabId, prepared.errorMessage, requestStartedAt);
         return;
       }
-
-      if (wasCanceled()) { publishCancellation(); return; }
 
       const { method, url, preparedBody, credentialHeaderNames, executedRequest, historySnapshot } = prepared;
 

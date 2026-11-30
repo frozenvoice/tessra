@@ -282,6 +282,7 @@ export class YamlParserService {
     }
 
     const result: Record<string, unknown> = {};
+    const keys = new Set<string>();
     while (cursor.index < cursor.lines.length) {
       const line = cursor.lines[cursor.index];
       if (line.indent < mapIndent) { break; }
@@ -302,6 +303,10 @@ export class YamlParserService {
       this.bumpNodeCount(cursor.state);
       const rawKey = text.slice(0, colonIndex).trim();
       const key = this.parseMappingKey(rawKey, line.lineNumber);
+      if (keys.has(key)) {
+        throw new Error(`Duplicate YAML mapping key "${key}" at line ${line.lineNumber}.`);
+      }
+      keys.add(key);
       if (key === '<<') {
         throw new Error(`YAML merge keys ("<<") at line ${line.lineNumber} are not supported.`);
       }
@@ -550,6 +555,7 @@ export class YamlParserService {
     const readObject = (curDepth: number): Record<string, unknown> => {
       pos++; // {
       const obj: Record<string, unknown> = {};
+      const keys = new Set<string>();
       skipWs();
       if (src[pos] === '}') { pos++; return obj; }
       while (pos < src.length) {
@@ -562,9 +568,12 @@ export class YamlParserService {
           while (pos < src.length && src[pos] !== ':' && src[pos] !== ',' && src[pos] !== '}') {
             pos++;
           }
-          key = this.parseScalar(src.slice(start, pos).trim(), lineNumber) as string;
-          key = String(key ?? '');
+          key = this.parseMappingKey(src.slice(start, pos).trim(), lineNumber);
         }
+        if (keys.has(key)) {
+          throw new Error(`Duplicate YAML mapping key "${key}" at line ${lineNumber}.`);
+        }
+        keys.add(key);
         skipWs();
         if (src[pos] !== ':') {
           throw new Error(`Expected ":" in YAML flow mapping at line ${lineNumber}.`);

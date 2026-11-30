@@ -132,11 +132,12 @@ export class EnvironmentTreeProvider
 
   // Create a new environment.
   async createEnvironment(): Promise<void> {
+    const profileId = this.storage.getWorkspaceProfileId();
     const name = await vscode.window.showInputBox({
       prompt: LocalizationService.t('environment.name.prompt'),
       placeHolder: LocalizationService.t('environment.name.placeholder'),
     });
-    if (!name) { return; }
+    if (!name || this.storage.getWorkspaceProfileId() !== profileId) { return; }
 
     const envs = this.storage.getEnvironments();
     envs.push({
@@ -150,11 +151,12 @@ export class EnvironmentTreeProvider
 
   // Rename an environment.
   async renameEnvironment(env: Environment): Promise<void> {
+    const profileId = this.storage.getWorkspaceProfileId();
     const newName = await vscode.window.showInputBox({
       prompt: LocalizationService.t('environment.rename.prompt'),
       value: env.name,
     });
-    if (!newName || newName === env.name) { return; }
+    if (!newName || newName === env.name || this.storage.getWorkspaceProfileId() !== profileId) { return; }
 
     const envs = this.storage.getEnvironments();
     const target = envs.find((e) => e.id === env.id);
@@ -165,12 +167,13 @@ export class EnvironmentTreeProvider
 
   // Delete an environment.
   async deleteEnvironment(env: Environment): Promise<void> {
+    const profileId = this.storage.getWorkspaceProfileId();
     const confirm = await vscode.window.showWarningMessage(
       LocalizationService.t('environment.delete.confirm', { name: env.name }),
       { modal: true },
       LocalizationService.t('warn.delete')
     );
-    if (confirm !== LocalizationService.t('warn.delete')) { return; }
+    if (confirm !== LocalizationService.t('warn.delete') || this.storage.getWorkspaceProfileId() !== profileId) { return; }
 
     const envs = this.storage.getEnvironments();
     const idx = envs.findIndex((e) => e.id === env.id);

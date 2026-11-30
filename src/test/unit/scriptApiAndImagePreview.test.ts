@@ -85,7 +85,7 @@ pm.test('negative clientError fails cleanly', () => {
   });
 
   it('allows valid PNG/JPEG/GIF/WebP magic-byte images and blocks SVG, spoofed MIME, and oversized payloads', () => {
-    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2zQAAAAASUVORK5CYII=';
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
     const png = detectSafeRasterImage('image/png; charset=binary', pngBase64);
     assert.ok(png);
     assert.strictEqual(png!.mime, 'image/png');

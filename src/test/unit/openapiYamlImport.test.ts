@@ -16,6 +16,40 @@ function flattenRequests(items: CollectionItem[]): Request[] {
 }
 
 describe('Phase 4-1 OpenAPI YAML import & safe YAML parser', () => {
+  for (const [style, paths] of [
+    ['block', '  /orders:\n    get: {}\n  /orders:\n    post: {}'],
+    ['flow', '  /orders: {get: {}, get: {summary: Replacement}}'],
+    ['quoted', '  /orders:\n    get: {}\n    "get": {summary: Replacement}'],
+  ]) {
+    it(`rejects duplicate ${style} mapping keys before an import can discard operations`, () => {
+      const yaml = 'openapi: 3.0.3\ninfo: {title: Orders}\npaths:\n' + paths;
+      assert.throws(
+        () => ImportExportService.parseStructuredDocuments(yaml, 'orders.yaml', true),
+        /Duplicate YAML mapping key.*line/i
+      );
+    });
+  }
+
+  it('preserves scalar-looking property names in flow schema mappings', () => {
+    const yaml = [
+      'openapi: 3.0.3',
+      'info: {title: Flow properties}',
+      'paths:',
+      '  /settings:',
+      '    post:',
+      '      requestBody:',
+      '        content:',
+      '          application/json:',
+      '            schema:',
+      '              type: object',
+      '              properties: {null: {type: string, example: unset}, 1e2: {type: string, example: numeric}, true: {type: string, example: enabled}}',
+    ].join('\n');
+    const documents = ImportExportService.parseStructuredDocuments(yaml, 'settings.yaml', true);
+    const imported = ImportExportService.importOpenApiDocuments(documents);
+    const [request] = flattenRequests(imported.collections[0].items);
+    assert.deepStrictEqual(JSON.parse(request.body), { null: 'unset', '1e2': 'numeric', true: 'enabled' });
+  });
+
   it('parses OpenAPI 3.0 YAML with tags, $ref, multiline descriptions, flow collections, and headers', () => {
     const yaml = `
 openapi: "3.0.3"

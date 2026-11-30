@@ -391,6 +391,38 @@ describe('CollectionRunner', () => {
     assert.strictEqual(writes, 0);
   });
 
+  for (const action of ['stop', 'reset'] as const) {
+    it(`러너 Body 준비 중 ${action}은 파일 읽기를 취소하고 history를 남기지 않는다`, async () => {
+      const body = require('../../services/RequestBodyService').RequestBodyService as typeof import('../../services/RequestBodyService').RequestBodyService;
+      const original = body.prepare;
+      let signal: AbortSignal | undefined;
+      let rejectPreparation: (error: Error) => void = () => {};
+      body.prepare = options => new Promise((_resolve, reject) => {
+        signal = options.signal;
+        rejectPreparation = reject;
+        signal?.addEventListener('abort', () => reject(new Error('Synthetic body preparation aborted')), { once: true });
+      });
+      const http = new FakeHttpService();
+      const host = new FakeRunnerHost();
+      const runner = new CollectionRunner(http as never, host);
+      try {
+        const pending = runner.runCollection('Canceled body', items(request('body', { saveToHistory: true })));
+        await waitForCondition(() => !!signal);
+        const previousMessages = host.messages.length;
+        runner[action]();
+        assert.strictEqual(signal?.aborted, true);
+        await pending;
+        assert.deepStrictEqual(http.calls, []);
+        assert.deepStrictEqual(host.histories, []);
+        if (action === 'reset') { assert.strictEqual(host.messages.length, previousMessages); }
+        else { assert.strictEqual(latestMessage<any>(host.messages, MessageType.RunCollectionDone).stopped, true); }
+      } finally {
+        rejectPreparation(new Error('Synthetic test cleanup'));
+        body.prepare = original;
+      }
+    });
+  }
+
   it('프로필 무효화와 reset 뒤 늦은 러너 응답을 저장하거나 표시하지 않는다', async () => {
     const plan: PlannedSend = { never: true, ignoreAbort: true };
     const http = new FakeHttpService([plan]);
@@ -592,6 +624,44 @@ describe('CollectionRunner', () => {
     assert.strictEqual(http.calls.length, 2);
     assert.strictEqual(doneMessages.length, 1);
     assert.strictEqual(doneMessages[0].passed, 1);
+  });
+
+  it('uses the starting request snapshot while collection edits occur during an earlier response', async () => {
+    const firstPlan: PlannedSend = { never: true };
+    const http = new FakeHttpService([firstPlan, {}]);
+    const host = new FakeRunnerHost();
+    const runner = new CollectionRunner(http as never, host);
+    const second = request('second', {
+      url: 'https://example.com/{{id}}',
+      pathVariableOverrides: [{ key: 'id', value: 'original' }],
+      headers: [{ key: 'X-Original', value: 'original', enabled: true }],
+    });
+    const pending = runner.runCollection('Snapshot', items(request('first'), second));
+    await waitForCondition(() => http.calls.length === 1);
+    second.pathVariableOverrides![0].value = 'edited';
+    second.headers[0].value = 'edited';
+    firstPlan.resolveLate?.();
+    await pending;
+    assert.strictEqual(http.calls[1].url, 'https://example.com/original');
+    assert.strictEqual(http.calls[1].headers.find(header => header.key === 'X-Original')?.value, 'original');
+  });
+
+  it('does not restore an obsolete rerun name after a newer collection starts', async () => {
+    const oldPlan: PlannedSend = { never: true, ignoreAbort: true };
+    const http = new FakeHttpService([{}, oldPlan, {}, {}]);
+    const host = new FakeRunnerHost();
+    const runner = new CollectionRunner(http as never, host);
+    await runner.runCollection('Old collection', items(request('old')));
+    const obsolete = runner.rerunFailed([0]);
+    await waitForCondition(() => http.calls.length === 2);
+    await runner.runCollection('New collection', items(request('new')));
+    oldPlan.resolveLate?.();
+    await obsolete;
+    await runner.rerunFailed([0]);
+    const start = latestMessage<any>(host.messages, MessageType.RunCollectionStart);
+    assert.match(start.name, /New collection/);
+    assert.doesNotMatch(start.name, /Old collection/);
+    assert.strictEqual(http.calls[3].url, 'https://example.com/new');
   });
 
   it('flattens nested folder requests with CollectionItem ids and folder paths', () => {

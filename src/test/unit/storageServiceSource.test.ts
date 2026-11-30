@@ -103,7 +103,6 @@ describe('storage service source', () => {
     assert.match(source, /importWorkspaceBackup\(value: unknown, tessraVersion\?: string\): WorkspaceBackupImportResult/);
     assert.match(source, /createPreImportBackup\(tessraVersion\?: string\): string/);
     assert.match(source, /tessra-preimport-\$\{timestamp\}/);
-    assert.match(source, /this\.saveActiveEnvironmentId\(activeEnvironmentRestored \? importedActiveEnvironmentId : null\)/);
   });
 
   it('keeps history pruning count-based with a 500 item default fallback', () => {

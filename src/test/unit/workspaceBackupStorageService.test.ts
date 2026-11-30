@@ -264,6 +264,43 @@ describe('StorageService workspace backup', () => {
     assert.strictEqual(storage.getEnvironments()[0].id, 'new-env');
   });
 
+  for (const includeTrustFlags of [false, true]) {
+    it(`requires local script trust for restored requests with ${includeTrustFlags ? 'exported' : 'legacy missing'} trust flags`, () => {
+      const storage = createStorage(tmpDir);
+      const original = createCollection('old-col', 'Existing');
+      original.items[0].request!.scripts = { preRequest: '// existing marker', test: '' };
+      original.items[0].request!.scriptsTrusted = true;
+      storage.saveCollections([original]);
+
+      const collection = createCollection('incoming', 'Incoming');
+      const request = collection.items[0].request!;
+      request.scripts = { preRequest: '// import marker', test: '' };
+      if (includeTrustFlags) {
+        request.scriptsTrusted = true;
+        request.disableScripts = false;
+      }
+      const nested = createCollection('nested', 'Nested').items[0];
+      nested.request!.scripts = { preRequest: '', test: '// nested marker' };
+      nested.request!.scriptsTrusted = true;
+      nested.request!.disableScripts = false;
+      collection.items.push({ id: 'folder', type: 'folder', name: 'Folder', children: [nested] });
+      const backup = createBackup({ collections: [collection] });
+      const input = JSON.stringify(backup);
+
+      const result = storage.importWorkspaceBackup(backup);
+      const restored = storage.getCollections()[0];
+      for (const item of [restored.items[0], restored.items[1].children![0]]) {
+        assert.strictEqual(item.request!.scriptsTrusted, false);
+        assert.strictEqual(item.request!.disableScripts, true);
+      }
+      assert.strictEqual(restored.items[0].request!.scripts!.preRequest, '// import marker');
+      assert.strictEqual(restored.items[1].children![0].request!.scripts!.test, '// nested marker');
+      assert.strictEqual(JSON.stringify(backup), input, 'import preserves caller-owned backup data');
+      const previous = JSON.parse(fs.readFileSync(result.preImportBackupPath, 'utf8')) as WorkspaceBackup;
+      assert.strictEqual(previous.data.collections[0].items[0].request!.scriptsTrusted, true);
+    });
+  }
+
   it('imports a backup produced by Tessra export without changing the v1 policies', () => {
     const source = createStorage(tmpDir);
     const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tessra-workspace-backup-target-'));

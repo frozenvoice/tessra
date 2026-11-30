@@ -1,6 +1,6 @@
 # Script 실행 보안 경계
 
-Tessra의 Pre-request / Test script는 요청 설정에 따라 실행된다. 사용자가 작성한 script는 현재 요청에서 실행할 수 있고, 가져온 컬렉션이나 OpenAPI 데이터에 포함된 script는 기본적으로 비활성화되며 실행 전에 사용자가 신뢰 처리를 해야 한다. 신뢰한 script도 API 요청을 대신 보내는 기능이므로 내용과 대상 URL을 확인해야 한다.
+Tessra의 Pre-request / Test script는 요청 설정에 따라 실행된다. 사용자가 작성한 script는 현재 요청에서 실행할 수 있고, 가져온 컬렉션이나 OpenAPI 데이터에 포함된 script는 기본적으로 비활성화되며 실행 전에 사용자가 신뢰 처리를 해야 한다. Workspace backup으로 복원한 중첩 요청에도 같은 규칙이 적용되며, 백업에 기록된 신뢰 표시는 가져오지 않는다. 신뢰한 script도 API 요청을 대신 보내는 기능이므로 내용과 대상 URL을 확인해야 한다.
 
 ## 현재 실행 경계
 

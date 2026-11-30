@@ -44,11 +44,13 @@ export class WebSocketConnection extends EventEmitter {
   private buffer = Buffer.alloc(0);
   private handshakeComplete = false;
   private closed = false;
+  private closing = false;
   private fragments: Buffer[] = [];
   private fragmentOpcode: number | null = null;
   private fragmentSize = 0;
   private lastPongAt: number | undefined;
   private handshakeTimer: NodeJS.Timeout | undefined;
+  private closeTimer: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly socket: net.Socket | tls.TLSSocket,
@@ -75,7 +77,7 @@ export class WebSocketConnection extends EventEmitter {
   }
 
   close(code = 1000, reason = ''): void {
-    if (this.closed) { return; }
+    if (this.closed || this.closing) { return; }
     if (!this.handshakeComplete) {
       this.closed = true;
       this.releaseBuffers();
@@ -87,7 +89,23 @@ export class WebSocketConnection extends EventEmitter {
     payload.writeUInt16BE(code, 0);
     reasonBuffer.copy(payload, 2, 0, Math.max(0, payload.length - 2));
     this.sendFrame(0x8, payload);
-    this.socket.end();
+    this.closing = true;
+    this.fragments = [];
+    this.fragmentOpcode = null;
+    this.fragmentSize = 0;
+    this.startCloseDeadline();
+  }
+
+  private startCloseDeadline(): void {
+    if (this.closeTimer) { return; }
+    // 상대의 FIN 또는 정체된 송신 버퍼가 Stop 이후 연결을 계속 붙잡지 않도록 한다.
+    this.closeTimer = setTimeout(() => this.socket.destroy(), 1000);
+    this.closeTimer.unref();
+  }
+
+  private endSocket(): void {
+    this.startCloseDeadline();
+    this.socket.end(() => this.socket.destroy());
   }
 
   private bindSocket(): void {
@@ -130,6 +148,8 @@ export class WebSocketConnection extends EventEmitter {
 
     this.socket.on('error', (error) => this.fail(error));
     this.socket.on('close', (hadError) => {
+      clearTimeout(this.closeTimer);
+      this.closeTimer = undefined;
       if (this.closed) { return; }
       this.closed = true;
       this.releaseBuffers();
@@ -174,7 +194,7 @@ export class WebSocketConnection extends EventEmitter {
   }
 
   private consumeFrames(): void {
-    while (this.buffer.length >= 2) {
+    while (!this.closed && this.buffer.length >= 2) {
       const first = this.buffer[0];
       const second = this.buffer[1];
       const fin = (first & 0x80) !== 0;
@@ -223,13 +243,16 @@ export class WebSocketConnection extends EventEmitter {
       const code = payload.length >= 2 ? payload.readUInt16BE(0) : undefined;
       const reason = payload.length > 2 ? payload.subarray(2).toString('utf-8') : '';
       if (!this.closed) {
+        if (!this.closing) { this.sendFrame(0x8, payload); }
         this.closed = true;
         this.releaseBuffers();
         this.emit('close', { code, reason, wasClean: true });
       }
-      this.socket.end();
+      this.endSocket();
       return;
     }
+
+    if (this.closing) { return; }
 
     if (opcode === 0x9) {
       this.sendFrame(0xA, payload);
@@ -247,7 +270,7 @@ export class WebSocketConnection extends EventEmitter {
         this.failMessageTooBig(`WebSocket message size exceeded (${this.fragmentSize} > ${this.maxMessageSizeBytes} bytes)`);
         return;
       }
-      this.fragments.push(payload);
+      if (payload.length > 0) { this.fragments.push(payload); }
       if (fin) {
         this.emitMessage(this.fragmentOpcode, Buffer.concat(this.fragments));
         this.fragments = [];
@@ -267,7 +290,7 @@ export class WebSocketConnection extends EventEmitter {
         return;
       }
       this.fragmentOpcode = opcode;
-      this.fragments = [payload];
+      this.fragments = payload.length > 0 ? [payload] : [];
       this.fragmentSize = payload.length;
     }
   }
@@ -283,7 +306,7 @@ export class WebSocketConnection extends EventEmitter {
   }
 
   private sendFrame(opcode: number, payload: Buffer<ArrayBufferLike>): void {
-    if (this.closed) {
+    if (this.closed || this.closing) {
       throw new Error('WebSocket is closed');
     }
     const length = payload.length;

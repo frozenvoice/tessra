@@ -148,6 +148,87 @@ describe('SecretVariableService', () => {
     assert.deepStrictEqual(f.rows(), before); assert.strictEqual(f.rows()[0].value, '');
   });
 
+  it('restores the exact secret when deleting its row fails to save', async () => {
+    const variable = plain(); const owner = scope(); const f = fixture([variable]);
+    await f.service.convert(owner, variable.id!);
+    const before = f.rows();
+    f.fail('save');
+    await assert.rejects(f.service.remove(owner, variable.id!), code('conflict'));
+    assert.deepStrictEqual(f.rows(), before);
+    assert.strictEqual(await f.service.reveal(owner, variable.id!), variable.value);
+    assert.strictEqual(f.values.size, 1);
+  });
+
+  it('preserves the secret behind a concurrent renamed row after delete conflicts', async () => {
+    const variable = plain(); const owner = scope(); const f = fixture([variable]);
+    await f.service.convert(owner, variable.id!);
+    const reference = f.rows()[0];
+    let rows = [reference];
+    const service = new SecretVariableService({
+      async store(key, value) { f.values.set(key, value); },
+      async get(key) { return f.values.get(key); },
+      async delete(key) {
+        f.values.delete(key);
+        rows = [{ ...rows[0], key: 'renamed' }];
+      },
+    }, {
+      getVariables: () => structuredClone(rows),
+      compareAndSave(_scope, expected, next) {
+        if (JSON.stringify(expected) !== JSON.stringify(rows)) { throw new Error('changed'); }
+        rows = structuredClone(next);
+      },
+    });
+    await assert.rejects(service.remove(owner, variable.id!), code('conflict'));
+    assert.strictEqual(rows[0].key, 'renamed');
+    assert.strictEqual(await service.reveal(owner, variable.id!), variable.value);
+  });
+
+  it('restores a secret if the keychain deletes it before rejecting the deletion', async () => {
+    const variable = { ...plain(), value: '', secretRef: { id: randomUUID() } };
+    const owner = scope(); const key = secretStorageKey(owner, variable, variable.secretRef.id);
+    const values = new Map([[key, 'synthetic-delete-recovery']]);
+    const service = new SecretVariableService({
+      async get(id) { return values.get(id); },
+      async store(id, value) { values.set(id, value); },
+      async delete(id) { values.delete(id); throw new Error('Synthetic delete failure'); },
+    }, {
+      getVariables: () => structuredClone([variable]),
+      compareAndSave() { assert.fail('a rejected deletion must not save the row'); },
+    });
+    await assert.rejects(service.remove(owner, variable.id!), code('unavailable'));
+    assert.strictEqual(await service.reveal(owner, variable.id!), 'synthetic-delete-recovery');
+  });
+
+  it('allows explicit removal of a missing keychain reference', async () => {
+    const variable = { ...plain(), value: '', secretRef: { id: randomUUID() } };
+    const f = fixture([variable]);
+    await f.service.remove(scope(), variable.id!);
+    assert.deepStrictEqual(f.rows(), []);
+  });
+
+  it('rejects an invalid removal scope before reading or deleting a keychain entry', async () => {
+    const variable = { ...plain(), value: '', secretRef: { id: randomUUID() } };
+    const f = fixture([variable]);
+    await assert.rejects(f.service.remove({ ...scope(), profileId: 'invalid' }, variable.id!), code('invalid-id'));
+    assert.deepStrictEqual(f.reads, []);
+    assert.deepStrictEqual(f.deleted, []);
+    assert.deepStrictEqual(f.rows(), [variable]);
+  });
+
+  for (const failure of ['save', 'verify', 'get'] as const) {
+    it(`cleans up a new replacement reference after ${failure} failure`, async () => {
+      const variable = plain(); const owner = scope(); const f = fixture([variable]);
+      await f.service.convert(owner, variable.id!);
+      const before = f.rows();
+      const oldEntries = [...f.values];
+      f.fail(failure);
+      await assert.rejects(f.service.replace(owner, variable.id!, 'replacement-input'),
+        code(failure === 'save' ? 'conflict' : failure === 'verify' ? 'verification-failed' : 'unavailable'));
+      assert.deepStrictEqual(f.rows(), before);
+      assert.deepStrictEqual([...f.values], oldEntries);
+    });
+  }
+
   it('serializes resume and cancel so a confirmed conversion cannot lose its keychain value', async () => {
     const variable = { ...plain(), secretPendingRef: { id: randomUUID() } }; const owner = scope();
     let rows: KeyValue[] = [variable]; let stored: string | undefined; let deleted = false;

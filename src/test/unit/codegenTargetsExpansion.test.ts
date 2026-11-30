@@ -37,22 +37,16 @@ function createBaseRequest(): CodegenRequest {
 }
 
 describe('Phase 4-4 Codegen expansion (python, go, powershell)', () => {
-  it('generates valid Python requests code with headers, auth, JSON body, and multipart/form-data', () => {
+  it('generates valid Python requests code with headers, auth, JSON body, and multipart/form-data', function () {
     const jsonCode = CodegenService.generate('python', createBaseRequest());
     assert.ok(jsonCode.includes('import requests'));
     assert.ok(jsonCode.includes('"Authorization": "Bearer tok_test_123"'));
     assert.ok(!jsonCode.includes('Disabled'));
     assert.ok(jsonCode.includes('https://api.example.com/v1/items?tag=alpha'));
 
-    if (!hasBinary('python', ['--version'])) {
-      return;
-    }
-
-    const tmpFile = path.join(os.tmpdir(), `tessra-py-syntax-${Date.now()}.py`);
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tessra-py-syntax-'));
+    const tmpFile = path.join(tmpDir, 'request.py');
     try {
-      fs.writeFileSync(tmpFile, jsonCode, 'utf-8');
-      execFileSync('python', ['-m', 'py_compile', tmpFile], { stdio: 'pipe' });
-
       const multipartReq: CodegenRequest = {
         ...createBaseRequest(),
         headers: [
@@ -74,15 +68,17 @@ describe('Phase 4-4 Codegen expansion (python, go, powershell)', () => {
       assert.ok(!mpCode.includes('secret_disabled'));
       assert.ok(mpCode.includes('"X-Custom": "keep"'));
       assert.ok(mpCode.includes('ExitStack()'));
-      fs.writeFileSync(tmpFile, mpCode, 'utf-8');
-      execFileSync('python', ['-m', 'py_compile', tmpFile], { stdio: 'pipe' });
+      if (!hasBinary('python', ['--version'])) { this.skip(); }
+      for (const code of [jsonCode, mpCode]) {
+        fs.writeFileSync(tmpFile, code, 'utf-8');
+        execFileSync('python', ['-m', 'py_compile', tmpFile], { stdio: 'pipe' });
+      }
     } finally {
-      fs.rmSync(tmpFile, { force: true });
-      fs.rmSync(path.join(os.tmpdir(), '__pycache__'), { recursive: true, force: true });
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
-  it('generates and compiles Go net/http code and executes it against a real local HTTP server', async () => {
+  it('generates and compiles Go net/http code and executes it against a real local HTTP server', async function () {
     const received: Array<{
       method?: string;
       url?: string;
@@ -135,7 +131,7 @@ describe('Phase 4-4 Codegen expansion (python, go, powershell)', () => {
       assert.ok(!goCode.includes('boundary=wrong'));
       assert.ok(!goCode.includes('ignored'));
       if (!hasBinary('go', ['version'])) {
-        return;
+        this.skip();
       }
       const goFile = path.join(tmpDir, 'main.go');
       fs.writeFileSync(goFile, goCode, 'utf-8');
@@ -159,7 +155,7 @@ describe('Phase 4-4 Codegen expansion (python, go, powershell)', () => {
     }
   }).timeout(25000);
 
-  it('generates and executes PowerShell requests against a real local HTTP server without variable expansion injection', async () => {
+  it('generates and executes PowerShell requests against a real local HTTP server without variable expansion injection', async function () {
     const received: Array<{ headers: http.IncomingHttpHeaders; body: string }> = [];
     const server = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
@@ -183,7 +179,7 @@ describe('Phase 4-4 Codegen expansion (python, go, powershell)', () => {
       const psCode = CodegenService.generate('powershell', psReq);
       assert.ok(psCode.includes('Invoke-RestMethod'));
       if (!hasBinary('powershell', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major'])) {
-        return;
+        this.skip();
       }
       const psScript = path.join(tmpDir, 'req.ps1');
       fs.writeFileSync(psScript, psCode, 'utf-8');

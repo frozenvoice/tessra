@@ -162,4 +162,50 @@ describe('실행 컨텍스트와 저장소 통합', () => {
       assert.strictEqual(posted.filter(message => message.type === MessageType.RequestCanceled).length, 1);
     } finally { RequestBodyService.prepare = original; }
   });
+
+  it('변수 검증 오류 준비 중 Stop은 오래된 오류 대신 취소만 표시한다', async () => {
+    const pending = send({ url: 'http://127.0.0.1/{{missing}}' });
+    executor.cancel('tab');
+    await pending;
+    assert.strictEqual(sends, 0);
+    assert.deepStrictEqual(posted.map(message => message.type), [MessageType.RequestCanceled]);
+  });
+
+  it('프로필 무효화 뒤 변수 검증 오류를 폐기한다', async () => {
+    const pending = send({ url: 'http://127.0.0.1/{{missing}}' });
+    invalidate();
+    await pending;
+    assert.deepStrictEqual(posted, []);
+  });
+
+  it('이전 요청의 검증 오류가 같은 탭의 새 요청 상태를 덮지 않는다', async () => {
+    const first = send({ url: 'http://127.0.0.1/{{missing}}' });
+    const second = send();
+    await first;
+    await waitForSend();
+    assert.strictEqual(posted.length, 0);
+    resolveResponse(okResponse);
+    await second;
+    assert.deepStrictEqual(posted.map(message => message.type), [MessageType.ReceiveResponse]);
+  });
+
+  it('Body 준비 중 Stop이 파일 읽기 취소 신호로 전달된다', async () => {
+    const original = RequestBodyService.prepare;
+    let aborted = false;
+    RequestBodyService.prepare = options => new Promise((_resolve, reject) => {
+      const signal = options.signal;
+      signal?.addEventListener('abort', () => {
+        aborted = true;
+        reject(new Error('Synthetic file read aborted'));
+      }, { once: true });
+    });
+    try {
+      const pending = send();
+      executor.cancel('tab');
+      assert.strictEqual(aborted, true);
+      await pending;
+      assert.strictEqual(sends, 0);
+      assert.deepStrictEqual(posted.map(message => message.type), [MessageType.RequestCanceled]);
+    } finally { RequestBodyService.prepare = original; }
+  });
 });

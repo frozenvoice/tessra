@@ -433,6 +433,31 @@ export class StorageService {
 
   private writeJsonFile(filePath: string, data: unknown): void {
     this.requireRecoveredJson(filePath);
+    this.validateExistingStore(filePath);
+    // 완료된 참조는 값 property도 제외하며 pending의 복구용 원본은 유지한다.
+    this.writeFileAtomically(filePath, stringifySecretReferences(data));
+  }
+
+  private validateExistingStore(filePath: string): void {
+    const normalizers: Record<string, (value: unknown) => unknown> = {
+      'collections.json': value => this.normalizeCollectionArray(value, 'Collections'),
+      'environments.json': value => this.normalizeEnvironmentArray(value, 'Environments'),
+      'default-headers.json': value => this.normalizeKeyValueArray(value, 'Default headers'),
+      'variables.json': value => this.normalizeVariableArray(value, 'Variables'),
+      'tab-state.json': value => this.normalizeStoredTabState(value, 'Tab state'),
+      'active-environment.json': value => {
+        if (value !== null && typeof value !== 'string') { throw new Error('Active environment ID must be a string or null.'); }
+        return value;
+      },
+    };
+    const normalize = normalizers[path.basename(filePath)];
+    if (!normalize) { return; }
+    // 저장보다 먼저 읽는 호출 순서에 손상 보호를 의존하지 않는다.
+    this.readJson(filePath, null, normalize);
+    this.requireRecoveredJson(filePath);
+  }
+
+  private writeFileAtomically(filePath: string, contents: string | Buffer): void {
     const dirPath = path.dirname(filePath);
     this.ensureDir(dirPath);
     const tempPath = path.join(
@@ -440,8 +465,7 @@ export class StorageService {
       `.${path.basename(filePath)}.${process.pid}.${Date.now().toString(36)}.tmp`
     );
     try {
-      // 완료된 참조는 값 property도 제외하며 pending의 복구용 원본은 유지한다.
-      fs.writeFileSync(tempPath, stringifySecretReferences(data), 'utf-8');
+      fs.writeFileSync(tempPath, contents, 'utf-8');
       fs.renameSync(tempPath, filePath);
     } catch (err: unknown) {
       try {
@@ -1327,18 +1351,56 @@ export class StorageService {
   importWorkspaceBackup(value: unknown, tessraVersion?: string): WorkspaceBackupImportResult {
     const backup = this.validateWorkspaceBackup(value);
     const preImportBackupPath = this.createPreImportBackup(tessraVersion);
+    // 외부 백업의 신뢰 표시는 로컬 실행 승인을 대신하지 않는다.
+    const importedItems = backup.data.collections.flatMap(collection => collection.items);
+    while (importedItems.length > 0) {
+      const item = importedItems.pop()!;
+      for (const child of item.children ?? []) { importedItems.push(child); }
+      const request = item.request;
+      if (request?.scripts?.preRequest.trim() || request?.scripts?.test.trim()) {
+        request.disableScripts = true;
+        request.scriptsTrusted = false;
+      }
+    }
     const importedActiveEnvironmentId = backup.data.activeEnvironmentId;
     const activeEnvironmentRestored = typeof importedActiveEnvironmentId === 'string'
       && backup.data.environments.some((environment) => environment.id === importedActiveEnvironmentId);
 
-    this.saveCollections(backup.data.collections);
-    this.saveEnvironments(backup.data.environments.map((environment) => ({
-      ...environment,
-      variables: this.importVariableReferences(environment.variables),
-    })));
-    this.saveDefaultHeaders(backup.data.defaultHeaders);
-    this.saveVariables(this.importVariableReferences(backup.data.variables));
-    this.saveActiveEnvironmentId(activeEnvironmentRestored ? importedActiveEnvironmentId : null);
+    const replacements: Array<{ name: string; data: unknown }> = [
+      { name: 'collections.json', data: backup.data.collections },
+      { name: 'environments.json', data: backup.data.environments.map(environment => ({
+        ...environment, variables: this.importVariableReferences(environment.variables),
+      })) },
+      { name: 'default-headers.json', data: backup.data.defaultHeaders },
+      { name: 'variables.json', data: this.importVariableReferences(backup.data.variables) },
+      { name: 'active-environment.json', data: activeEnvironmentRestored ? importedActiveEnvironmentId : null },
+    ];
+    const originals = replacements.map(replacement => {
+      const filePath = this.resolveFilePath(replacement.name);
+      return { filePath, contents: fs.existsSync(filePath) ? fs.readFileSync(filePath) : null };
+    });
+    let replaced = 0;
+    try {
+      for (const replacement of replacements) {
+        this.writeJsonFile(originals[replaced].filePath, replacement.data);
+        replaced++;
+      }
+    } catch (error: unknown) {
+      const failedRestores: string[] = [];
+      for (const original of originals.slice(0, replaced).reverse()) {
+        try {
+          if (original.contents === null) { fs.unlinkSync(original.filePath); }
+          else { this.writeFileAtomically(original.filePath, original.contents); }
+        } catch {
+          failedRestores.push(path.basename(original.filePath));
+        }
+      }
+      if (failedRestores.length > 0) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`${message} Restore failed for ${failedRestores.join(', ')}. Recovery backup: ${preImportBackupPath}`);
+      }
+      throw error;
+    }
 
     return {
       collections: backup.data.collections.length,
@@ -1508,17 +1570,17 @@ export class StorageService {
     }
 
     const metaPathOld = path.join(oldPath, StorageService.PROFILE_META_FILE);
-    let existingMeta: { name?: string; id?: string } = {};
-    try {
-      if (fs.existsSync(metaPathOld)) {
-        const parsed: unknown = JSON.parse(fs.readFileSync(metaPathOld, 'utf-8'));
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          existingMeta = parsed as { name?: string; id?: string };
-        }
+    const existingMeta = this.readJson<{ name?: string; id?: string }>(metaPathOld, {}, raw => {
+      const meta = this.asObject(raw, 'Workspace profile');
+      if (meta.name !== undefined && (typeof meta.name !== 'string' || meta.name !== oldName)) {
+        throw new Error('Workspace profile identity does not match.');
       }
-    } catch {
-      existingMeta = {};
-    }
+      if (meta.id !== undefined && !StorageService.isStableVariableId(meta.id)) {
+        throw new Error('Workspace profile identity is invalid.');
+      }
+      return meta as { name?: string; id?: string };
+    });
+    this.requireRecoveredJson(metaPathOld);
 
     this.ensureDir(profilesRoot);
     if (path.resolve(oldPath) !== newPath) {
@@ -1528,12 +1590,21 @@ export class StorageService {
     const nextMeta = {
       ...existingMeta,
       name: validatedNewName,
-      id: StorageService.isStableVariableId(existingMeta.id) ? existingMeta.id : randomUUID(),
+      id: existingMeta.id ?? randomUUID(),
     };
     const metaPathNew = path.join(newPath, StorageService.PROFILE_META_FILE);
-    this.corruptJsonWarnings.delete(metaPathOld);
-    this.corruptJsonWarnings.delete(metaPathNew);
-    this.writeJsonFile(metaPathNew, nextMeta);
+    try {
+      this.writeJsonFile(metaPathNew, nextMeta);
+    } catch (error: unknown) {
+      if (path.resolve(oldPath) !== newPath) {
+        try { fs.renameSync(newPath, oldPath); }
+        catch {
+          const message = error instanceof Error ? error.message : String(error);
+          throw new Error(`${message} The profile remains at ${newPath}; restore it to ${oldPath} before retrying.`);
+        }
+      }
+      throw error;
+    }
 
     return { oldName, newName: validatedNewName, oldPath, newPath };
   }

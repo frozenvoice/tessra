@@ -46,6 +46,11 @@ class FakeResponse extends EventEmitter {
   statusMessage = 'Fixture';
   constructor(public statusCode = 200, public headers: http.IncomingHttpHeaders = { 'content-type': 'text/plain' }) { super(); }
   resume(): this { return this; }
+  pipe<T extends NodeJS.WritableStream>(destination: T): T {
+    this.on('data', chunk => destination.write(chunk));
+    this.on('end', () => destination.end());
+    return destination;
+  }
   destroy(): this { this.destroyed = true; return this; }
   finish(): void { this.complete = true; this.emit('end'); }
 }
@@ -210,17 +215,16 @@ describe('HttpService total network deadline', function() {
     assert.strictEqual((await within(handle.promise)).body, 'unlimited');
   });
 
-  it('checks the deadline after synchronous decompression even before timers can run', async () => {
+  it('checks the deadline when an asynchronous decoder produces data before timers can run', async () => {
     const nativeZlib = require('zlib') as typeof import('zlib');
-    const realGunzip = nativeZlib.gunzipSync;
-    nativeZlib.gunzipSync = (() => { clock.now += 101; return Buffer.from('decoded'); }) as typeof nativeZlib.gunzipSync;
-    try {
-      const handle = send();
-      const response = requests[0].respond(new FakeResponse(200, { 'content-type': 'text/plain', 'content-encoding': 'gzip' }));
-      response.emit('data', Buffer.from('fixture')); response.finish();
-      await assert.rejects(within(handle.promise), RequestTimeoutError);
-      assert.strictEqual(clock.timers.size, 0);
-    } finally { nativeZlib.gunzipSync = realGunzip; }
+    const handle = send();
+    const response = requests[0].respond(new FakeResponse(200, { 'content-type': 'text/plain', 'content-encoding': 'gzip' }));
+    response.emit('data', nativeZlib.gzipSync(Buffer.from('decoded')));
+    // zlib의 비동기 output을 기다리는 동안 예산이 만료되지만 fake timer는 실행하지 않는다.
+    clock.now += 101;
+    response.finish();
+    await assert.rejects(within(handle.promise), RequestTimeoutError);
+    assert.strictEqual(clock.timers.size, 0);
   });
 
   it('makes Stop idempotent and prevents late response/errors from disturbing a new request', async () => {
