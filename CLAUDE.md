@@ -1,5 +1,7 @@
 # Tessra 프로젝트 메모
 
+1.3.0 사용자 변경은 [영문 릴리스 노트](docs/release-notes-1.3.0.md)와 [한국어 릴리스 노트](docs/release-notes-1.3.0.ko.md)를 따른다.
+
 ## 제품 정체성
 Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 
@@ -106,7 +108,7 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 - Copy as cURL
 - OpenAPI import와 path parameter placeholder 변환
 - Tessra JSON collection import
-- Tessra workspace backup import는 파일 교체 전 기존 5파일의 바이트·부재 상태를 기록한다. 교체 중 종료되면 다음 프로필 접근에서 원본을 복구하고, 복구 자체가 중단되면 잠금 경로와 수동 조치를 표시한다. 복원한 컬렉션 안의 스크립트는 요청 탭에서 다시 신뢰해야 한다.
+- Tessra workspace backup import는 파일 교체 전 기존 5파일의 바이트·부재 상태를 기록한다. 교체 중 종료되면 다음 프로필 접근에서 원본을 복구한다. 복구 자체가 중단되면 기록한 소유자의 종료를 확인한 뒤 자동 재개하며 이전 형식의 빈 잠금·소유자 확인 불가 잠금은 보존하고 수동 조치를 표시한다. 복구 첫 쓰기 전에 모든 원본의 JSON·구조를 검증하며 불완전한 복구 원본은 보존한다. 복원한 컬렉션 안의 스크립트는 요청 탭에서 다시 신뢰해야 한다.
 - Postman collection import / export
 - Postman environment import / export
 - 보호 변수의 workspace/Postman 환경 export는 참조만 포함하고 import/restore는 새 참조로 값 입력 필요 상태를 만든다. 앱이 생성하는 history/요청 metadata/코드/진단/스크립트 로그는 알려진 값과 일반 인코딩을 마스킹 또는 변수 참조로 보존한다. 실제 통신/서버 응답은 변경하지 않으며 신뢰된 script의 임의 변환/서버 echo를 완전히 검출한다는 보장은 없다.
@@ -185,7 +187,7 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 
 ## 품질 기준
 - 요청 패널 UI는 탭, 주요 액션, 행 삭제 버튼, 응답 액션 메뉴의 키보드 접근성과 포커스 표시를 유지한다
-- 수동 E2E 검증 범위는 `docs/manual-e2e-checklist.md` 기준으로 관리한다 (릴리스 전 최신 버전 Smoke 섹션 포함). stable UI E2E는 `npm run test:e2e` 기준 **33개 / 30파일**이며 Collection Runner, WebSocket, 환경·헤더·Auth·Scripts·Settings·Path Variables, 좁은 패널 geometry, Body scroll ownership, 응답 키보드 탐색, 초안 보존, 실행 환경·프로필 격리, HTML Preview 자산·정제·CSP, History 연속 완료·핀·필터·삭제, 응답 charset·경고, 전체 네트워크 deadline을 포함한다. 수동 전체 CI는 `test:e2e:ui-regressions`(#18/#19/#20) critical UI regression contracts를 전체 suite 전에 별도 step으로 실행한다.
+- 수동 E2E 검증 범위는 `docs/manual-e2e-checklist.md` 기준으로 관리한다 (릴리스 전 최신 버전 Smoke 섹션 포함). stable UI E2E는 `npm run test:e2e` 기준 **39개 / 34파일**이며 Collection Runner·보고서, WebSocket, 환경·헤더·Auth·Scripts·Settings·Path Variables, 좁은 패널 geometry, Body scroll ownership, 응답 키보드 탐색, 초안·탭 복제·timer 보존, 실행 환경·프로필 격리, HTML·이미지 Preview, History 연속 완료·핀·필터·삭제, multipart, 응답 charset·경고, 전체 네트워크 deadline을 포함한다. 수동 전체 CI는 `test:e2e:ui-regressions`(#18/#19/#20) critical UI regression contracts를 전체 suite 전에 별도 step으로 실행한다.
 - UI 품질 원칙: DOM visible만으로 layout PASS 금지, popup/menu viewport geometry 검증, variable warning은 occurrence resolution 기준, scrollable editor는 scroll owner 수 + wheel interaction 검증, Request Panel layout은 narrow-width/short-height BrowserWindow에서 검증.
 - Quiet Instrument 계약: pill wall / soft-card / Send success-green 재도입 금지
 

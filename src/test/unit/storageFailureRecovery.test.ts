@@ -3,7 +3,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import Module = require('module');
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
+import { createHash, randomUUID } from 'crypto';
 import type { StorageService } from '../../services/StorageService';
 
 describe('Storage failure recovery', () => {
@@ -200,6 +201,113 @@ describe('Storage failure recovery', () => {
     }
   });
 
+  it('keeps an orphan lock and partial files blocked when the recovery source is missing', () => {
+    storage.saveCollections([{ id: 'current', name: 'Partially imported', items: [] }]);
+    const target = path.join(directory, 'collections.json');
+    const before = fs.readFileSync(target);
+    const lock = path.join(directory, '.workspace-import-recovery.json.lock');
+    fs.mkdirSync(lock);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      assert.throws(() => storage.getCollections(), error => {
+        const message = (error as Error).message;
+        assert.match(message, /marker is missing or unreadable/);
+        assert.doesNotMatch(message, /remove.*lock directory/);
+        return true;
+      });
+      assert.deepStrictEqual(fs.readFileSync(target), before);
+      assert.ok(fs.existsSync(lock));
+    }
+  });
+
+  it('rejects a non-file recovery source before reading its contents', () => {
+    const marker = path.join(directory, '.workspace-import-recovery.json');
+    fs.mkdirSync(marker);
+    const nativeFs: typeof fs = require('fs');
+    const read = nativeFs.readFileSync;
+    let markerReads = 0;
+    try {
+      nativeFs.readFileSync = ((target: fs.PathOrFileDescriptor, ...args: unknown[]) => {
+        if (target === marker) { markerReads++; }
+        return (read as (...params: unknown[]) => unknown)(target, ...args);
+      }) as typeof fs.readFileSync;
+      assert.throws(() => storage.getCollections(), /marker is missing or unreadable/);
+      assert.strictEqual(markerReads, 0);
+      assert.ok(fs.statSync(marker).isDirectory());
+    } finally { nativeFs.readFileSync = read; }
+  });
+
+  it('retains the ownership evidence when the source disappears after claiming recovery', () => {
+    storage.saveCollections([{ id: 'current', name: 'Current', items: [] }]);
+    const target = path.join(directory, 'collections.json');
+    const before = fs.readFileSync(target);
+    const marker = path.join(directory, '.workspace-import-recovery.json');
+    fs.writeFileSync(marker, JSON.stringify({ version: 1, ownerPid: process.pid,
+      files: files.map(name => ({ name, contents: name === 'collections.json' ? before.toString('base64') : null })) }));
+    const nativeFs: typeof fs = require('fs');
+    const write = nativeFs.writeFileSync;
+    try {
+      nativeFs.writeFileSync = (file, data, options) => {
+        write(file, data, options);
+        if (typeof file === 'string' && path.basename(file) === 'owner.json') { fs.unlinkSync(marker); }
+      };
+      assert.throws(() => storage.getCollections(), /marker is missing or unreadable/);
+    } finally { nativeFs.writeFileSync = write; }
+    assert.deepStrictEqual(fs.readFileSync(target), before);
+    assert.ok(fs.existsSync(marker + '.lock'));
+    assert.throws(() => storage.getCollections(), /marker is missing or unreadable/);
+    assert.deepStrictEqual(fs.readFileSync(target), before);
+  });
+
+  it('never writes or removes the source when a stale claimant meets a new recovery generation', () => {
+    storage.saveCollections([{ id: 'current', name: 'Current', items: [] }]);
+    const target = path.join(directory, 'collections.json');
+    const before = fs.readFileSync(target);
+    const marker = path.join(directory, '.workspace-import-recovery.json');
+    const lock = marker + '.lock';
+    const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+    const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8', windowsHide: true });
+    assert.strictEqual(dead.status, 0);
+    const previousSource = JSON.stringify({ version: 1, ownerPid: process.pid, files: files.map(name => ({
+      name, contents: name === 'collections.json' ? before.toString('base64') : null,
+    })) });
+    fs.writeFileSync(marker, previousSource);
+    fs.mkdirSync(lock);
+    const previousOwner = { pid: Number(dead.stdout), nonce: randomUUID(), markerHash: hash(previousSource) };
+    const previousGeneration = path.join(lock, `generation-${previousOwner.nonce}`);
+    fs.mkdirSync(previousGeneration);
+    fs.writeFileSync(path.join(previousGeneration, 'owner.json'), JSON.stringify(previousOwner));
+    const nextSource = JSON.stringify({ ...JSON.parse(previousSource), generation: 'new' });
+    const nextOwner = { pid: Number(dead.stdout), nonce: randomUUID(), markerHash: hash(nextSource) };
+    const nextGeneration = path.join(lock, `generation-${nextOwner.nonce}`);
+    const nativeFs: typeof fs = require('fs');
+    const link = nativeFs.linkSync;
+    let interleaved = false;
+    try {
+      nativeFs.linkSync = (from, to) => {
+        if (typeof to === 'string' && path.dirname(to) === previousGeneration) {
+          interleaved = true;
+          // 이전 복구가 완료되고 다른 import가 새 표식을 공개한 정확한 경계를 고정한다.
+          fs.renameSync(lock, lock + '.completed');
+          fs.mkdirSync(lock);
+          fs.writeFileSync(marker, nextSource);
+          fs.mkdirSync(nextGeneration);
+          fs.writeFileSync(path.join(nextGeneration, 'owner.json'), JSON.stringify(nextOwner));
+        }
+        link(from, to);
+      };
+      assert.throws(() => storage.getCollections(), /recovery is locked/);
+    } finally { nativeFs.linkSync = link; }
+    assert.ok(interleaved);
+    assert.deepStrictEqual(fs.readFileSync(target), before);
+    assert.strictEqual(fs.readFileSync(marker, 'utf8'), nextSource);
+    assert.deepStrictEqual(fs.readdirSync(lock), [path.basename(nextGeneration)]);
+    assert.deepStrictEqual(fs.readdirSync(nextGeneration), ['owner.json']);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(nextGeneration, 'owner.json'), 'utf8')), nextOwner);
+    assert.deepStrictEqual(storage.getCollections(), [{ id: 'current', name: 'Current', items: [] }]);
+    assert.ok(!fs.existsSync(marker));
+    assert.ok(!fs.existsSync(lock));
+  });
+
   it('preserves original files when recovery metadata names an unexpected destination', () => {
     storage.saveCollections([{ id: 'old', name: 'Original', items: [] }]);
     const target = path.join(directory, 'collections.json');
@@ -210,6 +318,64 @@ describe('Storage failure recovery', () => {
     assert.throws(() => storage.getCollections(), /Invalid import recovery data/);
     assert.deepStrictEqual(fs.readFileSync(target), before);
     assert.ok(fs.existsSync(marker));
+  });
+
+  for (const damaged of ['{', '{}']) {
+    it(`preserves the recovery source and every store after manual unlocking with incomplete original data ${damaged}`, () => {
+      storage.saveCollections([{ id: 'current', name: 'Partially imported', items: [] }]);
+      storage.saveEnvironments([{ id: 'current-env', name: 'Current', variables: [] }]);
+      storage.saveDefaultHeaders([]);
+      storage.saveVariables([]);
+      storage.saveActiveEnvironmentId('current-env');
+      const before = files.map(name => fs.readFileSync(path.join(directory, name)));
+      const marker = path.join(directory, '.workspace-import-recovery.json');
+      const original = files.map((name, index) => ({ name, contents: (index === 0
+        ? Buffer.from('[{"id":"original","name":"Original","items":[]}]')
+        : index === 3 ? Buffer.from(damaged) : before[index]).toString('base64') }));
+      const recovery = JSON.stringify({ version: 1, ownerPid: process.pid, files: original });
+      fs.writeFileSync(marker, recovery);
+      fs.mkdirSync(marker + '.lock');
+      assert.throws(() => storage.getCollections(), /recovery is locked/);
+      fs.rmdirSync(marker + '.lock');
+      for (let attempt = 0; attempt < 2; attempt++) {
+        assert.throws(() => storage.getCollections());
+        assert.strictEqual(fs.readFileSync(marker, 'utf8'), recovery);
+        assert.deepStrictEqual(files.map(name => fs.readFileSync(path.join(directory, name))), before);
+        assert.ok(!fs.existsSync(marker + '.lock'));
+      }
+    });
+  }
+
+  it('keeps the recovery source after an unlocked restore fails and finishes only after every original is restored', () => {
+    storage.saveCollections([{ id: 'current', name: 'Partially imported', items: [] }]);
+    storage.saveEnvironments([{ id: 'current-env', name: 'Current', variables: [] }]);
+    storage.saveDefaultHeaders([]);
+    storage.saveVariables([]);
+    storage.saveActiveEnvironmentId('current-env');
+    const originals = files.map(name => fs.readFileSync(path.join(directory, name)));
+    originals[0] = Buffer.from('[{"id":"old","name":"Original","items":[]}]');
+    const marker = path.join(directory, '.workspace-import-recovery.json');
+    const recovery = JSON.stringify({ version: 1, ownerPid: process.pid,
+      files: files.map((name, index) => ({ name, contents: originals[index].toString('base64') })) });
+    fs.writeFileSync(marker, recovery);
+    fs.mkdirSync(marker + '.lock');
+    fs.rmdirSync(marker + '.lock');
+    const nativeFs: typeof fs = require('fs');
+    const rename = nativeFs.renameSync;
+    try {
+      nativeFs.renameSync = (from, to) => {
+        if (String(to) === path.join(directory, 'environments.json')) {
+          throw Object.assign(new Error('Synthetic locked original'), { code: 'EACCES' });
+        }
+        return rename(from, to);
+      };
+      assert.throws(() => storage.getCollections(), { code: 'EACCES' });
+      assert.strictEqual(fs.readFileSync(marker, 'utf8'), recovery);
+      assert.deepStrictEqual(fs.readFileSync(path.join(directory, 'collections.json')), originals[0]);
+    } finally { nativeFs.renameSync = rename; }
+    assert.deepStrictEqual(storage.getCollections(), [{ id: 'old', name: 'Original', items: [] }]);
+    assert.deepStrictEqual(files.map(name => fs.readFileSync(path.join(directory, name))), originals);
+    assert.ok(!fs.existsSync(marker));
   });
 
   for (const malformed of ['{"name":"alpha","id":"invalid"}', '{"name":"alpha","id":null}', '["alpha"]', '{']) {

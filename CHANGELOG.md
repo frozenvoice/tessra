@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.3.0
+
+### New features
+
+- Import OpenAPI and Swagger documents from bounded-subset YAML as well as JSON, with duplicate-key line diagnostics.
+- Generate Python requests, Go net/http and PowerShell Invoke-RestMethod code.
+- Inspect per-assertion Collection Runner results and export JSON or Markdown reports.
+- Rename custom workspace profiles and delete inactive custom profiles.
+- Preview signature-checked PNG, JPEG, GIF and WebP responses.
+- Import cURL from the clipboard and parse PowerShell backtick line continuations.
+- Extend script assertions with response metrics, headers, status ranges, JSON, type, length and numeric checks, and add `pm.time.iso()`.
+
+### Improvements
+
+- Interrupt in-progress binary and multipart Body file reads from request tabs and Collection Runner.
+- Discard request-save and response-save completion replies after their profile or Webview session changes.
+- Discard stale multipart Content-Type/Content-Length headers in generated code and reject control characters in form-field names and filenames.
+- Preserve quoted backslashes and newlines during Bash cURL line-continuation normalization.
+
+### Fixed
+
+- Resolve collection mutations against the selected owner. Refuse ambiguous imported IDs and vanished destinations before modifying another item.
+- Refuse environment rename or delete when its imported ID identifies multiple environments, and display collection/environment command storage errors.
+- Send one Runner export message per click, release WebSocket fragments during disconnect, and bound the wait for the peer to close.
+- Reject malformed tab-state updates before they can overwrite saved drafts with an empty tab list.
+
+### Security and data protection
+
+- Enforce ordinary HTTP response byte limits while decompressing, including every intermediate layer, and limit HTTP and SSE responses to five compression layers.
+- Limit YAML bytes, nesting and nodes, reject ambiguous keys and unsupported aliases/merge keys, and keep remote references offline.
+- Save secret-variable removal before deleting the exact keychain value and preserve references during failure recovery. Interrupted operations can retain unreferenced keys in SecretStorage.
+- Preserve original store bytes and absent files before workspace backup replacement. Resume interrupted recovery when its recorded owner has exited, validate all originals before writing, retain incomplete recovery sources, and provide retry instructions for uncertain locks. Restored scripts require explicit trust again.
+- Validate the existing JSON before saving even without a preceding read, preserving damaged stores and rejecting the save. Mask known secret values and sensitive URL fields in Runner reports.
+- Package selected product files through the VSIX allow list.
+
+Read the [English release notes](docs/release-notes-1.3.0.md) or [한국어 릴리스 노트](docs/release-notes-1.3.0.ko.md).
+
 ## 1.2.8
 
 ### Fixed

@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { isSecretId, secretStorageKey, stringifySecretReferences } from './secretVariables';
 import {
   AuthConfig,
@@ -447,6 +447,14 @@ export class StorageService {
   }
 
   private validateExistingStore(filePath: string): void {
+    const normalize = this.getStoreNormalizer(filePath);
+    if (!normalize) { return; }
+    // 저장보다 먼저 읽는 호출 순서에 손상 보호를 의존하지 않는다.
+    this.readJson(filePath, null, normalize);
+    this.requireRecoveredJson(filePath);
+  }
+
+  private getStoreNormalizer(filePath: string): ((value: unknown) => unknown) | undefined {
     const normalizers: Record<string, (value: unknown) => unknown> = {
       'collections.json': value => this.normalizeCollectionArray(value, 'Collections'),
       'environments.json': value => this.normalizeEnvironmentArray(value, 'Environments'),
@@ -458,11 +466,7 @@ export class StorageService {
         return value;
       },
     };
-    const normalize = normalizers[path.basename(filePath)];
-    if (!normalize) { return; }
-    // 저장보다 먼저 읽는 호출 순서에 손상 보호를 의존하지 않는다.
-    this.readJson(filePath, null, normalize);
-    this.requireRecoveredJson(filePath);
+    return normalizers[path.basename(filePath)];
   }
 
   private writeFileAtomically(filePath: string, contents: string | Buffer, exclusive = false): void {
@@ -1421,19 +1425,104 @@ export class StorageService {
   private recoverInterruptedImport(storagePath: string): void {
     const recoveryPath = path.join(storagePath, StorageService.IMPORT_RECOVERY_FILE);
     const recoveryLock = `${recoveryPath}.lock`;
-    if (fs.existsSync(recoveryLock)) {
-      throw new Error(`Workspace backup recovery is locked at ${recoveryLock}. Preserve ${recoveryPath} and the pre-import backup. After confirming other Tessra hosts have stopped, remove the empty lock directory and reopen Tessra to retry recovery.`);
+    if (!fs.existsSync(recoveryPath) && !fs.existsSync(recoveryLock)) { return; }
+    const locked = () => new Error(`Workspace backup recovery is locked at ${recoveryLock}. Preserve ${recoveryPath} and the pre-import backup. After confirming other Tessra hosts have stopped and the recovery marker is intact, preserve the lock contents and remove only the lock directory to retry recovery.`);
+    const markerHash = createHash('sha256').update(this.readImportRecoveryMarker(recoveryPath)).digest('hex');
+    const owner = this.claimImportRecovery(recoveryLock, markerHash, locked);
+    let sourceVerified = false;
+    try {
+      const contents = this.readImportRecoveryMarker(recoveryPath);
+      if (createHash('sha256').update(contents).digest('hex') !== markerHash) { throw locked(); }
+      sourceVerified = true;
+      this.recoverImportFiles(storagePath, recoveryPath, contents);
+    } finally {
+      // 살아 있는 소유자는 인수할 수 없다. 정리 중 빈/불완전 lock도 새 소유자에게 넘기지 않는다.
+      if (sourceVerified) {
+        for (const token of owner.tokens) { fs.unlinkSync(token); }
+        fs.rmdirSync(owner.generationPath);
+        fs.rmdirSync(recoveryLock);
+      }
     }
-    if (!fs.existsSync(recoveryPath)) { return; }
-    fs.mkdirSync(recoveryLock);
-    try { this.recoverImportFiles(storagePath, recoveryPath); }
-    finally { fs.rmdirSync(recoveryLock); }
   }
 
-  private recoverImportFiles(storagePath: string, recoveryPath: string): void {
-    if (fs.lstatSync(recoveryPath).isSymbolicLink()) { throw new Error(`Invalid import recovery data: ${recoveryPath}`); }
+  private readImportRecoveryMarker(recoveryPath: string): Buffer {
+    try {
+      const stat = fs.lstatSync(recoveryPath);
+      if (!stat.isFile() || stat.isSymbolicLink()) { throw new Error('Recovery source is not a regular file.'); }
+      return fs.readFileSync(recoveryPath);
+    } catch {
+      throw new Error(`Workspace backup recovery marker is missing or unreadable at ${recoveryPath}. Preserve the entire profile, lock contents and pre-import backup. Restore or verify the profile against the pre-import backup before proceeding.`);
+    }
+  }
+
+  private claimImportRecovery(recoveryLock: string, markerHash: string, locked: () => Error): { tokens: string[]; generationPath: string } {
+    const nextOwner = { pid: process.pid, nonce: randomUUID(), markerHash };
+    try {
+      fs.mkdirSync(recoveryLock);
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') { throw error; }
+      const owner = this.readImportRecoveryOwner(recoveryLock, markerHash, locked);
+      try { process.kill(owner.pid, 0); }
+      catch (failure: unknown) {
+        if ((failure as NodeJS.ErrnoException).code !== 'ESRCH') { throw locked(); }
+        // 같은 죽은 소유자의 후속 경로는 고정된다. 완성 파일의 배타 hard link로 한 호스트만 인수한다.
+        const successor = path.join(owner.generationPath, `next-${owner.nonce}.json`);
+        const temporary = path.join(path.dirname(recoveryLock), `.import-owner-${process.pid}-${nextOwner.nonce}.tmp`);
+        try {
+          fs.writeFileSync(temporary, JSON.stringify(nextOwner), { flag: 'wx' });
+          fs.linkSync(temporary, successor);
+        } catch { throw locked(); }
+        finally { if (fs.existsSync(temporary)) { fs.unlinkSync(temporary); } }
+        const current = this.readImportRecoveryOwner(recoveryLock, markerHash, locked);
+        if (current.nonce !== nextOwner.nonce) { throw locked(); }
+        return current;
+      }
+      throw locked();
+    }
+    const generationPath = path.join(recoveryLock, `generation-${nextOwner.nonce}`);
+    const rootToken = path.join(generationPath, 'owner.json');
+    try {
+      fs.mkdirSync(generationPath);
+      fs.writeFileSync(rootToken, JSON.stringify(nextOwner), { flag: 'wx' });
+    }
+    catch (error: unknown) {
+      try { fs.rmdirSync(recoveryLock); } catch { /* 불완전 lock은 보존한다. */ }
+      throw error;
+    }
+    return { tokens: [rootToken], generationPath };
+  }
+
+  private readImportRecoveryOwner(recoveryLock: string, markerHash: string, locked: () => Error): { pid: number; nonce: string; tokens: string[]; generationPath: string } {
+    try {
+      if (fs.lstatSync(recoveryLock).isSymbolicLink()) { throw locked(); }
+      const generations = fs.readdirSync(recoveryLock);
+      if (generations.length !== 1 || !/^generation-[0-9a-f-]{36}$/i.test(generations[0])) { throw locked(); }
+      const generationPath = path.join(recoveryLock, generations[0]);
+      const generationStat = fs.lstatSync(generationPath);
+      if (!generationStat.isDirectory() || generationStat.isSymbolicLink()) { throw locked(); }
+      const entries = fs.readdirSync(generationPath);
+      const tokens: string[] = [];
+      let name = 'owner.json';
+      let owner: { pid: number; nonce: string };
+      do {
+        const token = path.join(generationPath, name);
+        const stat = fs.lstatSync(token);
+        if (!stat.isFile() || stat.isSymbolicLink() || tokens.includes(token)) { throw locked(); }
+        const raw = this.asObject(JSON.parse(fs.readFileSync(token, 'utf8')), 'Recovery owner');
+        if (!Number.isSafeInteger(raw.pid) || Number(raw.pid) <= 0 || !StorageService.isStableVariableId(raw.nonce)
+            || raw.markerHash !== markerHash) { throw locked(); }
+        owner = { pid: Number(raw.pid), nonce: raw.nonce };
+        tokens.push(token);
+        name = `next-${owner.nonce}.json`;
+      } while (entries.includes(name));
+      if (tokens.length !== entries.length) { throw locked(); }
+      return { ...owner, tokens, generationPath };
+    } catch { throw locked(); }
+  }
+
+  private recoverImportFiles(storagePath: string, recoveryPath: string, contents: Buffer): void {
     // 파일 이름은 고정 목록으로 검증하여 복구 표식의 경로를 신뢰하지 않는다.
-    const recovery = this.asObject(JSON.parse(fs.readFileSync(recoveryPath, 'utf8')), 'Import recovery');
+    const recovery = this.asObject(JSON.parse(contents.toString('utf8')), 'Import recovery');
     const files = this.asArray<{ name: unknown; contents: unknown }>(recovery.files, 'Import recovery files');
     if (recovery.version !== 1 || !Number.isSafeInteger(recovery.ownerPid) || Number(recovery.ownerPid) <= 0
       || files.length !== StorageService.IMPORT_FILES.length) {
@@ -1460,6 +1549,11 @@ export class StorageService {
       const contents = file.contents === null ? null : Buffer.from(file.contents as string, 'base64');
       if (contents !== null && contents.toString('base64') !== file.contents) {
         throw new Error(`Invalid import recovery data: ${recoveryPath}`);
+      }
+      // 모든 복구 원본을 첫 쓰기 전에 검증한다. 실패하면 표식과 현재 파일을 보존한다.
+      if (contents !== null) {
+        try { this.getStoreNormalizer(name)!(JSON.parse(contents.toString('utf8'))); }
+        catch { throw new Error(`Invalid import recovery original for ${name}: ${recoveryPath}`); }
       }
       return { filePath: path.join(storagePath, name), contents };
     });

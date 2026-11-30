@@ -12,6 +12,7 @@ Tessra is built for developers who want a fast Thunder Client-style workflow ins
 
 ## Recent highlights
 
+- **1.3.0** adds OpenAPI YAML import, Python/Go/PowerShell code generation, Runner reports, profile management and raster-image Preview, with stronger cancellation and storage recovery. Read the [1.3.0 release notes](docs/release-notes-1.3.0.md).
 - Explicit **Protect** for environment/workspace variables keeps confirmed values in VS Code SecretStorage. **Set value**, temporary **Reveal**, and exact-variable deletion are available in the variable editor; see [secret variables](docs/secret-variables.md).
 - `text/event-stream` responses display events while receiving, with **Stop** and explicit completed/aborted/timeout/error states. The bounded Events/Raw view reports dropped, evicted, and truncated data; long streams still require an explicit timeout choice.
 - "Stop after headers" closes the response stream once headers arrive, so endless or very large bodies no longer keep the connection open in the background.
@@ -239,7 +240,7 @@ Use `Tessra: Export Workspace Backup` and `Tessra: Import Workspace Backup` from
 
 Workspace variables are preserved in Tessra backups, but request variable resolution is driven by the active environment.
 
-Import replaces data in the active profile. Tessra first saves the current data under `globalStorage/backups/tessra-preimport-YYYYMMDD-HHmmss.tessra-backup.json`. If the extension host exits during file replacement, Tessra restores the original files on the next access to that profile. If recovery itself is interrupted, Tessra shows the recovery lock path and instructions. Restored request scripts require explicit trust in the request tab, including scripts you previously trusted in the source profile.
+Import replaces data in the active profile. Tessra first saves the current data under `globalStorage/backups/tessra-preimport-YYYYMMDD-HHmmss.tessra-backup.json`. If the extension host exits during file replacement, Tessra restores the original files on the next access to that profile. Interrupted recovery resumes when its recorded owner has exited. Older empty locks and locks with an uncertain owner are preserved with retry instructions. Tessra validates all saved originals before restoring any file and preserves incomplete recovery sources for inspection. Restored request scripts require explicit trust in the request tab, including scripts you previously trusted in the source profile.
 
 Workspace Backup / Restore v1 does not include request history or open tabs / tab state. Explicitly protected variables export only references, including pending conversions. Import/restore creates fresh references and leaves their values needing input, even on the same machine. Postman environment exports retain Tessra reference metadata for this purpose. Plain variables, literal Authorization headers, and other unprotected values can still contain sensitive data; store backups securely. Protection does not scan or remove earlier backups, exports, history, or other copies.
 

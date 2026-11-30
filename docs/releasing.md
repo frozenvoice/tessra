@@ -36,12 +36,12 @@ Windows 테스트를 Linux 결과로 대체하지 않는다. 실패하면 원인
 
 ## 검증한 SHA에서 패키징하고 동일 VSIX 게시
 
-1. 패키징 checkout의 `HEAD`가 위에서 검증한 SHA와 같은지 다시 확인한다. 소스 변경이 있으면 중단한다. lockfile 기준 `npm ci`로 의존성을 준비하고 `npm run package -- -o tmp/tessra-release.vsix`로 VSIX를 생성한다. `package`는 `npx @vscode/vsce package --no-rewrite-relative-links`이며, vsce가 `vscode:prepublish` → `npm run build`를 실행한다. 바로 전에 같은 전체 build를 별도로 반복하지 않는다. 사용한 Node/vsce 버전도 기록한다.
+1. 패키징 checkout의 `HEAD`가 위에서 검증한 SHA와 같은지 다시 확인한다. 소스 변경이 있으면 중단한다. lockfile 기준 `npm ci`로 의존성을 준비한다. 출력 디렉터리 `tmp/release-1.3.0/`를 만든 뒤 `npm run package -- -o tmp/release-1.3.0/tessra-1.3.0.vsix`로 VSIX를 생성한다. `package`는 `npx @vscode/vsce package --no-rewrite-relative-links`이며, vsce가 `vscode:prepublish` → `npm run build`를 실행한다. 바로 전에 같은 전체 build를 별도로 반복하지 않는다. 사용한 Node/vsce 버전도 기록한다.
 2. `git status --porcelain --untracked-files=all`와 `git rev-parse HEAD`로 패키징 후에도 최종 소스가 같은지 확인한다. 생성된 `dist/`나 VSIX의 존재만으로 소스 일치를 판단하지 않는다.
-3. VSIX는 ZIP archive다. `extension/package.json`의 name/publisher/version이 그 SHA의 manifest와 같고 `extension.vsixmanifest`의 Identity 버전/게시자가 일치하는지 확인한다. archive의 `extension/dist/extension.js`, `htmlPreview.js`, `bodyConversion.js`, `hljs.js`를 각각 패키징 직후의 로컬 번들과 SHA-256으로 비교한다.
-4. `.vscodeignore` 계약을 확인한다. 네 번들은 포함하고 `src/`, `e2e/`, `scripts/`, `node_modules/`, `.github/`, `.vscode-test/`, 테스트 산출물, 임시 파일, promo 자산은 제외한다. 오래된 VSIX나 다른 checkout에서 만든 번들로 대체하지 않는다.
+3. VSIX는 ZIP archive다. `extension/package.json`의 name/publisher/version이 그 SHA의 manifest와 같고 `extension.vsixmanifest`의 Identity 버전/게시자가 일치하는지 확인한다. archive의 `extension/dist/` 아래 `extension.js`, `requestPanelClient.js`, `htmlPreview.js`, `bodyConversion.js`, `hljs.js`를 각각 패키징 직후의 로컬 번들과 SHA-256으로 비교한다.
+4. `.vscodeignore` 계약을 확인한다. 다섯 번들은 포함하고 `src/`, `e2e/`, `scripts/`, `node_modules/`, `.github/`, `.vscode-test/`, 테스트 산출물, 임시 파일, promo 자산은 제외한다. 오래된 VSIX나 다른 checkout에서 만든 번들로 대체하지 않는다.
 5. 생성한 **동일 VSIX 파일**로 [installed VSIX smoke](testing.md#installed-vsix-smoke)와 [해당 릴리스 수동 체크리스트](manual-e2e-checklist.md)를 실행한다. `TESSRA_E2E_VSIX`가 해당 archive를 가리키도록 설정하고 임시 user-data/extensions 디렉터리만 사용한다. 테스트를 위해 사용자 VS Code 프로필이나 실제 저장 데이터를 변경하지 않는다.
-6. VSIX 파일의 SHA-256, 최종 소스 SHA, manifest 버전, 원격 검증 실행 URL/attempt와 smoke 결과를 기록한다. 게시 직전에 파일 해시가 그대로인지 확인하고, 모든 게이트 성공 후에만 권한 있는 담당자가 `npx @vscode/vsce publish --packagePath tmp/tessra-release.vsix`로 그 파일을 게시한다. 이 명령은 공개 단계이며 평소 검증 명령이 아니다. 자격증명을 저장소나 로그에 남기지 않는다.
+6. VSIX 파일의 SHA-256, 최종 소스 SHA, manifest 버전, 원격 검증 실행 URL/attempt와 smoke 결과를 기록한다. 게시 직전에 파일 해시가 그대로인지 확인하고, 모든 게이트 성공 후에만 권한 있는 담당자가 `npx @vscode/vsce publish --packagePath tmp/release-1.3.0/tessra-1.3.0.vsix`로 그 파일을 게시한다. 이 명령은 공개 단계이며 평소 검증 명령이 아니다. 자격증명을 저장소나 로그에 남기지 않는다.
 
 게이트 이후 소스/버전을 수정하거나 VSIX를 다시 만들었다면 기존 승인 기록을 그대로 사용하지 않는다. 소스 변경은 해당 최종 SHA의 전체 검증부터, archive 변경은 내용·해시 비교와 설치 smoke부터 다시 확인한다. 게시 직전에도 선택한 원격 실행의 최신 attempt가 여전히 성공인지 확인한다.
 

@@ -91,18 +91,14 @@ describe('Workspace backup process interruption', () => {
       const restored = spawnSync(process.execPath, args(reader), { cwd: process.cwd(), encoding: 'utf8', timeout: 5000, windowsHide: true });
       assert.strictEqual(restored.status, 0, restored.stderr);
       assert.strictEqual(JSON.parse(restored.stdout)[0].id, 'old');
-      // 복구 자체도 중단한 뒤 잠금 해제 안내와 수동 재시도를 실제 파일로 확인한다.
+      // 복구 자체가 중단되어도 죽은 소유자 토큰을 인수해 다음 접근에서 재개한다.
       const crash = (program: string) => spawnSync(process.execPath, args(program, 'crash'), {
         cwd: process.cwd(), encoding: 'utf8', timeout: 5000, windowsHide: true,
       });
       assert.notStrictEqual(crash(importer).status, 0);
       assert.notStrictEqual(crash(recoveryReader).status, 0);
-      const locked = spawnSync(process.execPath, args(reader), { cwd: process.cwd(), encoding: 'utf8', timeout: 5000, windowsHide: true });
-      assert.notStrictEqual(locked.status, 0);
-      assert.match(locked.stderr, /recovery is locked/);
       const marker = path.join(directory, '.workspace-import-recovery.json');
       assert.ok(fs.existsSync(marker));
-      fs.rmdirSync(marker + '.lock');
       const reopened = spawnSync(process.execPath, args(reader), { cwd: process.cwd(), encoding: 'utf8', timeout: 5000, windowsHide: true });
       assert.strictEqual(reopened.status, 0, reopened.stderr);
       assert.strictEqual(JSON.parse(reopened.stdout)[0].id, 'old');

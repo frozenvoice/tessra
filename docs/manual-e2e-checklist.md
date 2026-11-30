@@ -69,6 +69,19 @@ Use the local fixture server in an isolated VS Code host; do not use paid stream
 - With retry enabled, serve a stream that starts with HTTP 500 or POST and then fails. Confirm a single request and no automatic resend after stream start.
 - Repeat ordinary HTTP charset/binary, History cache, TLS and redirect credential regressions. Proxy behavior is only checked when reproducible with a local fixture and isolated host.
 
+## 1.3.0 Smoke
+
+Use the packaged 1.3.0 VSIX, isolated profiles, local fixtures and synthetic secrets. Keep the earlier smoke sections for the features they cover.
+
+- Upgrade a profile created with the published 1.2.8 VSIX. Open a nested saved request, restore a nonempty draft, send with an existing protected variable and confirm the earlier history remains accessible.
+- Import a small OpenAPI YAML document and a multiline cURL command from the clipboard. Confirm the resulting method, URL, headers and Body in a request tab.
+- Generate Python, Go and PowerShell snippets for a local request. Inspect the selected method, URL, authentication headers and Body representation.
+- Run a collection with one passing and one failing assertion. Open the assertion details and export JSON and Markdown once each.
+- Preview a normal PNG response, then open a response whose claimed image type does not match its bytes. Confirm it is handled as response data without an image Preview.
+- Rename an inactive custom profile, switch to it, then switch away before deleting it. Confirm `default` and the active profile are protected.
+- Stop during binary/multipart Body preparation and switch profiles during a delayed response. Confirm the fixture receives no request from canceled preparation and the new profile receives no late result.
+- Exercise interrupted backup recovery using the process-termination checks in [Testing](testing.md#workspace-backup-recovery). Preserve the recovery source when reviewing any manual recovery instructions.
+
 ## 1.2.8 Smoke (~8 min)
 
 Cross-origin API Key redirects and WebSocket handshake limits. Run this pass on the packaged VSIX before Marketplace publish, with local fixtures and synthetic keys only.

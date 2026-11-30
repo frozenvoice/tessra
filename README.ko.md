@@ -14,6 +14,7 @@ Tessra는 계정, 동기화, 요금제 제약 없이 VS Code 안에서 빠르게
 
 ## 최근 주요 변경
 
+- **1.3.0**에서 OpenAPI YAML 가져오기, Python·Go·PowerShell 코드 생성, Runner 보고서, 프로필 관리, 래스터 이미지 Preview를 추가하고 취소 처리와 저장 복구를 보강했습니다. [1.3.0 릴리스 노트](docs/release-notes-1.3.0.ko.md)를 참고하세요.
 - 환경/Workspace 변수에서 **비밀 보호**를 명시적으로 선택하면 확인된 값을 VS Code SecretStorage에 보관합니다. **값 설정**, 일시적인 **값 보기**, 정확한 변수의 삭제를 제공합니다. [비밀 변수와 복구](docs/secret-variables.md)를 참고하세요.
 - `text/event-stream` 응답은 수신 중 Events를 표시하고 종료 후 Raw를 제공합니다. Stop과 완료/중단/시간 초과/오류 상태를 구분합니다. 보관량 제한과 유실/잘림을 알리고 장기 스트림의 timeout 선택은 사용자가 명시적으로 합니다.
 - "헤더까지만 받기"는 헤더를 받은 뒤 응답 스트림을 닫습니다. 끝나지 않거나 매우 큰 본문이 백그라운드에서 연결을 계속 붙잡지 않습니다.
@@ -240,7 +241,7 @@ Command Palette에서 `Tessra: Export Workspace Backup`과 `Tessra: Import Works
 
 워크스페이스 변수는 Tessra 백업에 보존되지만, 요청 전송 시 `{{variable}}` 치환은 활성 환경의 변수를 기준으로 동작합니다.
 
-가져오기는 현재 활성 프로필의 데이터를 백업 내용으로 교체합니다. Tessra는 먼저 기존 데이터를 `globalStorage/backups/tessra-preimport-YYYYMMDD-HHmmss.tessra-backup.json`에 저장합니다. 파일 교체 중 확장 호스트가 종료되면 다음 프로필 접근 때 원본 파일을 복구합니다. 복구 자체가 중단되면 복구 잠금 경로와 조치를 표시합니다. 원본 프로필에서 신뢰한 요청 스크립트도 복원 후 요청 탭에서 다시 신뢰해야 실행할 수 있습니다.
+가져오기는 현재 활성 프로필의 데이터를 백업 내용으로 교체합니다. Tessra는 먼저 기존 데이터를 `globalStorage/backups/tessra-preimport-YYYYMMDD-HHmmss.tessra-backup.json`에 저장합니다. 파일 교체 중 확장 호스트가 종료되면 다음 프로필 접근 때 원본 파일을 복구합니다. 복구 자체가 중단되면 기록한 소유자의 종료를 확인한 뒤 재개합니다. 이전 형식의 빈 잠금이나 소유자를 확인할 수 없는 잠금은 보존하고 재시도 절차를 표시합니다. 파일을 되돌리기 전에 모든 복구 원본을 검증하며, 불완전한 복구 자료는 확인할 수 있게 보존합니다. 원본 프로필에서 신뢰한 요청 스크립트도 복원 후 요청 탭에서 다시 신뢰해야 실행할 수 있습니다.
 
 Workspace Backup / Restore v1에는 요청 히스토리와 열린 탭 / 탭 상태가 포함되지 않습니다. 명시적으로 보호한 변수는 진행 중 변환을 포함해 참조만 내보냅니다. 가져오기/복원은 같은 PC에서도 새 참조를 만들고 비밀값 입력 필요 상태로 남깁니다. Postman 환경 export에는 이를 위한 Tessra 참조 metadata를 유지합니다. 평문 변수·직접 입력한 Authorization 헤더 등에는 여전히 민감정보가 들어갈 수 있으므로 안전하게 보관하세요. 보호 기능은 과거 백업·export·history나 다른 사본을 검색하거나 자동 삭제하지 않습니다.
 
