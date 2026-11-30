@@ -75,6 +75,8 @@ export class StorageService {
   private static readonly WORKSPACE_BACKUP_SCHEMA_VERSION = 1;
   private static readonly WORKSPACE_BACKUP_APP = 'tessra';
   private static readonly WORKSPACE_BACKUP_DIR = 'backups';
+  private static readonly IMPORT_RECOVERY_FILE = '.workspace-import-recovery.json';
+  private static readonly IMPORT_FILES = ['collections.json', 'environments.json', 'default-headers.json', 'variables.json', 'active-environment.json'];
   private static readonly LEGACY_STORAGE_DIR_CANDIDATES = ['arc.arc-client', 'arc-client'];
   private static readonly STORAGE_DATA_INDICATOR_FILES = [
     'collections.json',
@@ -207,10 +209,14 @@ export class StorageService {
   }
 
   private getStoragePathForProfile(profileName: string): string {
-    if (profileName === StorageService.DEFAULT_PROFILE_NAME) { return this.rootStoragePath; }
+    if (profileName === StorageService.DEFAULT_PROFILE_NAME) {
+      this.recoverInterruptedImport(this.rootStoragePath);
+      return this.rootStoragePath;
+    }
     const storagePath = this.resolveProfilePath(profileName);
     this.ensureDir(storagePath);
     this.ensureProfileMeta(storagePath, profileName);
+    this.recoverInterruptedImport(storagePath);
     return storagePath;
   }
 
@@ -297,12 +303,14 @@ export class StorageService {
     const profileName = this.getWorkspaceProfileName();
     if (profileName === StorageService.DEFAULT_PROFILE_NAME) {
       this.ensureDir(this.rootStoragePath);
+      this.recoverInterruptedImport(this.rootStoragePath);
       return this.rootStoragePath;
     }
 
     const profilePath = this.resolveProfilePath(profileName);
     this.ensureDir(profilePath);
     this.ensureProfileMeta(profilePath, profileName);
+    this.recoverInterruptedImport(profilePath);
     return profilePath;
   }
 
@@ -457,7 +465,7 @@ export class StorageService {
     this.requireRecoveredJson(filePath);
   }
 
-  private writeFileAtomically(filePath: string, contents: string | Buffer): void {
+  private writeFileAtomically(filePath: string, contents: string | Buffer, exclusive = false): void {
     const dirPath = path.dirname(filePath);
     this.ensureDir(dirPath);
     const tempPath = path.join(
@@ -466,7 +474,12 @@ export class StorageService {
     );
     try {
       fs.writeFileSync(tempPath, contents, 'utf-8');
-      fs.renameSync(tempPath, filePath);
+      if (exclusive) {
+        fs.linkSync(tempPath, filePath);
+        fs.unlinkSync(tempPath);
+      } else {
+        fs.renameSync(tempPath, filePath);
+      }
     } catch (err: unknown) {
       try {
         if (fs.existsSync(tempPath)) {
@@ -1379,25 +1392,20 @@ export class StorageService {
       const filePath = this.resolveFilePath(replacement.name);
       return { filePath, contents: fs.existsSync(filePath) ? fs.readFileSync(filePath) : null };
     });
-    let replaced = 0;
+    const recoveryPath = path.join(path.dirname(originals[0].filePath), StorageService.IMPORT_RECOVERY_FILE);
+    // 예외 처리 없이 종료되어도 다음 프로필 접근에서 원본을 복구할 수 있게 한다.
+    this.writeFileAtomically(recoveryPath, JSON.stringify({ version: 1, ownerPid: process.pid, preImportBackupPath,
+      files: originals.map(original => ({ name: path.basename(original.filePath), contents: original.contents?.toString('base64') ?? null })) }), true);
     try {
-      for (const replacement of replacements) {
-        this.writeJsonFile(originals[replaced].filePath, replacement.data);
-        replaced++;
+      for (const [index, replacement] of replacements.entries()) {
+        this.writeJsonFile(originals[index].filePath, replacement.data);
       }
+      fs.unlinkSync(recoveryPath);
     } catch (error: unknown) {
-      const failedRestores: string[] = [];
-      for (const original of originals.slice(0, replaced).reverse()) {
-        try {
-          if (original.contents === null) { fs.unlinkSync(original.filePath); }
-          else { this.writeFileAtomically(original.filePath, original.contents); }
-        } catch {
-          failedRestores.push(path.basename(original.filePath));
-        }
-      }
-      if (failedRestores.length > 0) {
+      try { this.recoverInterruptedImport(path.dirname(recoveryPath)); }
+      catch {
         const message = error instanceof Error ? error.message : String(error);
-        throw new Error(`${message} Restore failed for ${failedRestores.join(', ')}. Recovery backup: ${preImportBackupPath}`);
+        throw new Error(`${message} Restore failed. Recovery backup: ${preImportBackupPath}`);
       }
       throw error;
     }
@@ -1408,6 +1416,66 @@ export class StorageService {
       activeEnvironmentRestored,
       preImportBackupPath,
     };
+  }
+
+  private recoverInterruptedImport(storagePath: string): void {
+    const recoveryPath = path.join(storagePath, StorageService.IMPORT_RECOVERY_FILE);
+    const recoveryLock = `${recoveryPath}.lock`;
+    if (fs.existsSync(recoveryLock)) {
+      throw new Error(`Workspace backup recovery is locked at ${recoveryLock}. Preserve ${recoveryPath} and the pre-import backup. After confirming other Tessra hosts have stopped, remove the empty lock directory and reopen Tessra to retry recovery.`);
+    }
+    if (!fs.existsSync(recoveryPath)) { return; }
+    fs.mkdirSync(recoveryLock);
+    try { this.recoverImportFiles(storagePath, recoveryPath); }
+    finally { fs.rmdirSync(recoveryLock); }
+  }
+
+  private recoverImportFiles(storagePath: string, recoveryPath: string): void {
+    if (fs.lstatSync(recoveryPath).isSymbolicLink()) { throw new Error(`Invalid import recovery data: ${recoveryPath}`); }
+    // 파일 이름은 고정 목록으로 검증하여 복구 표식의 경로를 신뢰하지 않는다.
+    const recovery = this.asObject(JSON.parse(fs.readFileSync(recoveryPath, 'utf8')), 'Import recovery');
+    const files = this.asArray<{ name: unknown; contents: unknown }>(recovery.files, 'Import recovery files');
+    if (recovery.version !== 1 || !Number.isSafeInteger(recovery.ownerPid) || Number(recovery.ownerPid) <= 0
+      || files.length !== StorageService.IMPORT_FILES.length) {
+      throw new Error(`Invalid import recovery data: ${recoveryPath}`);
+    }
+    if (recovery.ownerPid !== process.pid) {
+      try {
+        process.kill(Number(recovery.ownerPid), 0);
+      } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') { throw error; }
+        return this.restoreInterruptedImport(storagePath, recoveryPath, files);
+      }
+      throw new Error(`Workspace backup import is in progress: ${recoveryPath}`);
+    }
+    this.restoreInterruptedImport(storagePath, recoveryPath, files);
+  }
+
+  private restoreInterruptedImport(storagePath: string, recoveryPath: string, files: Array<{ name: unknown; contents: unknown }>): void {
+    const originals = StorageService.IMPORT_FILES.map((name, index) => {
+      const file = this.asObject(files[index], 'Import recovery file');
+      if (file.name !== name || (file.contents !== null && typeof file.contents !== 'string')) {
+        throw new Error(`Invalid import recovery data: ${recoveryPath}`);
+      }
+      const contents = file.contents === null ? null : Buffer.from(file.contents as string, 'base64');
+      if (contents !== null && contents.toString('base64') !== file.contents) {
+        throw new Error(`Invalid import recovery data: ${recoveryPath}`);
+      }
+      return { filePath: path.join(storagePath, name), contents };
+    });
+    for (const original of originals) {
+      if (fs.existsSync(original.filePath) && fs.lstatSync(original.filePath).isSymbolicLink()) {
+        throw new Error(`Import recovery target is a symbolic link: ${original.filePath}`);
+      }
+    }
+    for (const original of originals) {
+      if (original.contents === null) {
+        if (fs.existsSync(original.filePath)) { fs.unlinkSync(original.filePath); }
+      } else {
+        this.writeFileAtomically(original.filePath, original.contents);
+      }
+    }
+    fs.unlinkSync(recoveryPath);
   }
 
   // === 탭 상태 ===

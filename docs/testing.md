@@ -230,6 +230,14 @@ The close-editor E2E verifies the restored value after filling the URL and immed
 
 Script regression tests execute the real `ScriptRunner`, compare malformed UTF-8 output against Node Buffer for 1,806 byte sequences, and compare deep assertion outcomes against Node assertions. Storage tests verify that automatic history recording and ordinary saves cannot replace unreadable originals, and that incomplete pre-import backups stop replacement before any store is changed.
 
+## Workspace backup recovery
+
+Workspace backup interruption tests start one bounded child process per checkpoint and terminate it after an actual file replacement. Reopening the profile restores the five original files from `.workspace-import-recovery.json`, including exact bytes and originally absent files. The completed marker is published with an exclusive hard link before any store is replaced. Filesystems that cannot create that link reject the import before replacement.
+
+Concurrent live imports and recovery are blocked. Recovery uses an exclusive `.workspace-import-recovery.json.lock` directory. If recovery itself is terminated, the retained lock and marker block further access with recovery instructions. Stop other Tessra hosts, preserve the marker and pre-import backup, then remove the empty lock directory and reopen Tessra to retry. These checks cover process termination with an operating filesystem. They do not establish durability after power loss or storage hardware failure.
+
+Storage fault tests inject `ENOSPC`, `EPERM`, `EACCES` and `EBUSY` at file replacement and rollback. The Windows test also holds a real file handle with sharing denied and checks that import preserves the original store. Disk space and filesystem ACLs on the developer machine remain unchanged.
+
 ## Bundle hygiene
 
-`e2e/**`, `.vscode-test/**`, and artifacts are excluded from the VSIX via `.vscodeignore`. E2E deps are `devDependencies` only.
+Run `npm exec --package=@vscode/vsce -- node scripts/test-package-contents.cjs` to check the VSIX file selection with synthetic local files. The test uses the actual vsce file list and checks required bundles and documents as well as exclusion of credentials files, logs and test output. Inspect the generated archive separately before release. E2E dependencies are development-only.

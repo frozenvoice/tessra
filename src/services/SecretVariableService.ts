@@ -123,19 +123,33 @@ export class SecretVariableService {
       catch { throw new SecretVariableError('unavailable', variable.key); }
       references.push({ key, value });
     }
-    // 사용자 명시 삭제로 지정된 행의 정확한 참조만 정리한다.
+    const next = variables.filter(entry => entry.id !== variableId);
+    // 프로세스가 키체인 삭제 직후 종료되어도 살아 있는 JSON 참조를 잃지 않는다.
+    this.save(scope, variables, next, variable.key);
     const attempted: typeof references = [];
     try {
       for (const reference of references) {
         attempted.push(reference);
         await this.deleteExact(reference.key, variable.key);
       }
-      this.save(scope, variables, variables.filter((entry) => entry.id !== variableId), variable.key);
+      const current = this.repository.getVariables(scope);
+      if (current.some(entry => entry.id === variableId)) {
+        throw new SecretVariableError('conflict', variable.key);
+      }
     } catch (error: unknown) {
-      // JSON 저장 실패나 동시 수정 시 살아 있는 참조의 값을 복원한다.
-      for (const reference of attempted) {
-        if (reference.value !== undefined) {
-          await this.storeVerified(reference.key, reference.value, variable.key);
+      // 비동기 삭제 도중 복원된 참조와 실패한 삭제의 원본을 보존한다.
+      try {
+        for (const reference of attempted) {
+          if (reference.value !== undefined) {
+            await this.storeVerified(reference.key, reference.value, variable.key);
+          }
+        }
+      } finally {
+        const current = this.repository.getVariables(scope);
+        if (!current.some(entry => entry.id === variableId)) {
+          const restored = [...current];
+          restored.splice(Math.min(variables.indexOf(variable), restored.length), 0, variable);
+          this.save(scope, current, restored, variable.key);
         }
       }
       throw error;

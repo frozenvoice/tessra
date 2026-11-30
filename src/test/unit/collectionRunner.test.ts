@@ -393,32 +393,48 @@ describe('CollectionRunner', () => {
 
   for (const action of ['stop', 'reset'] as const) {
     it(`러너 Body 준비 중 ${action}은 파일 읽기를 취소하고 history를 남기지 않는다`, async () => {
-      const body = require('../../services/RequestBodyService').RequestBodyService as typeof import('../../services/RequestBodyService').RequestBodyService;
-      const original = body.prepare;
-      let signal: AbortSignal | undefined;
-      let rejectPreparation: (error: Error) => void = () => {};
-      body.prepare = options => new Promise((_resolve, reject) => {
-        signal = options.signal;
-        rejectPreparation = reject;
-        signal?.addEventListener('abort', () => reject(new Error('Synthetic body preparation aborted')), { once: true });
-      });
+      const promiseFs = require('fs/promises') as typeof import('fs/promises');
+      const original = promiseFs.readFile;
+      let notifyReadStarted: () => void = () => {};
+      const readStarted = new Promise<void>(resolve => { notifyReadStarted = resolve; });
+      let rejectRead: (error: Error) => void = () => {};
+      let readCanceled = false;
+      promiseFs.readFile = ((_file, options) => new Promise<Buffer>((_resolve, reject) => {
+        rejectRead = reject;
+        const signal = (options as { signal?: AbortSignal } | undefined)?.signal;
+        signal?.addEventListener('abort', () => {
+          readCanceled = true;
+          const error = new Error('Synthetic file read aborted');
+          error.name = 'AbortError';
+          reject(error);
+        }, { once: true });
+        notifyReadStarted();
+      })) as typeof original;
       const http = new FakeHttpService();
       const host = new FakeRunnerHost();
       const runner = new CollectionRunner(http as never, host);
+      let pending: Promise<void> | undefined;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
-        const pending = runner.runCollection('Canceled body', items(request('body', { saveToHistory: true })));
-        await waitForCondition(() => !!signal);
+        pending = runner.runCollection('Canceled body', items(request('body', {
+          bodyType: 'binary', binaryFilePath: 'synthetic-held-file.bin', saveToHistory: true,
+        })));
+        await readStarted;
         const previousMessages = host.messages.length;
         runner[action]();
-        assert.strictEqual(signal?.aborted, true);
-        await pending;
+        await Promise.race([pending, new Promise<never>((_resolve, reject) => {
+          deadline = setTimeout(() => reject(new Error('Runner did not settle after canceling an active file read')), 1000);
+        })]);
+        assert.strictEqual(readCanceled, true, 'Stop/reset must interrupt the active read');
         assert.deepStrictEqual(http.calls, []);
         assert.deepStrictEqual(host.histories, []);
         if (action === 'reset') { assert.strictEqual(host.messages.length, previousMessages); }
         else { assert.strictEqual(latestMessage<any>(host.messages, MessageType.RunCollectionDone).stopped, true); }
       } finally {
-        rejectPreparation(new Error('Synthetic test cleanup'));
-        body.prepare = original;
+        clearTimeout(deadline);
+        rejectRead(new Error('Synthetic test cleanup'));
+        try { await pending; }
+        finally { promiseFs.readFile = original; }
       }
     });
   }

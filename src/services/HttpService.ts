@@ -31,6 +31,7 @@ export interface HttpSendOptions {
 // Node.js 내장 http/https 모듈로 HTTP 요청 실행
 export class HttpService {
   static readonly DEFAULT_MAX_RESPONSE_SIZE_BYTES = 10 * 1024 * 1024;
+  private static readonly MAX_CONTENT_ENCODING_LAYERS = 5;
   private static readonly REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
   private static readonly MAX_REDIRECTS = 10;
   private static readonly TEXT_CONTENT_TYPES = new Set([
@@ -365,8 +366,11 @@ export class HttpService {
           // HEAD/204/304의 representation 헤더는 전송되지 않은 본문을 압축 해제하라는 뜻이 아니다.
           const encodings = currentMethod === 'HEAD' || statusCode === 204 || statusCode === 304
             ? [] : HttpService.getContentEncodings(responseHeaders).reverse();
+          if (encodings.length > HttpService.MAX_CONTENT_ENCODING_LAYERS) {
+            safeReject(new Error(`Response exceeds the limit of ${HttpService.MAX_CONTENT_ENCODING_LAYERS} Content-Encoding layers`));
+            return;
+          }
           for (const encoding of encodings) {
-            if (encoding === 'identity') { continue; }
             let decoder: Transform;
             switch (encoding) {
               case 'gzip':
@@ -476,7 +480,7 @@ export class HttpService {
     return value
       .split(',')
       .map((item) => item.trim().toLowerCase())
-      .filter(Boolean);
+      .filter(encoding => encoding !== '' && encoding !== 'identity');
   }
 
   private static createMaxSizeError(maxResponseSizeBytes: number): Error {

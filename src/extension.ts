@@ -521,6 +521,11 @@ export function activate(context: vscode.ExtensionContext) {
     await exportEnvironmentDocument(environment);
   }
 
+  async function runTreeMutation(action: () => Promise<void>): Promise<void> {
+    try { await action(); }
+    catch (error: unknown) { vscode.window.showErrorMessage(secretDiagnostic(error)); }
+  }
+
   context.subscriptions.push(
     vscode.commands.registerCommand('tessra.newRequest', () => {
       RequestPanel.show(context.extensionUri, !!RequestPanel.currentPanel);
@@ -528,39 +533,27 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.createCollection', () => {
-      collectionProvider.createCollection();
-    })
+    vscode.commands.registerCommand('tessra.createCollection', () => runTreeMutation(() => collectionProvider.createCollection()))
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.createFolder', (node: CollectionNode) => {
-      collectionProvider.createFolder(node);
-    })
+    vscode.commands.registerCommand('tessra.createFolder', (node: CollectionNode) => runTreeMutation(() => collectionProvider.createFolder(node)))
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.rename', (node: CollectionNode) => {
-      collectionProvider.rename(node);
-    })
+    vscode.commands.registerCommand('tessra.rename', (node: CollectionNode) => runTreeMutation(() => collectionProvider.rename(node)))
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.delete', (node: CollectionNode) => {
-      collectionProvider.delete(node);
-    })
+    vscode.commands.registerCommand('tessra.delete', (node: CollectionNode) => runTreeMutation(() => collectionProvider.delete(node)))
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.duplicateRequest', (node: CollectionNode) => {
-      collectionProvider.duplicate(node);
-    })
+    vscode.commands.registerCommand('tessra.duplicateRequest', (node: CollectionNode) => runTreeMutation(() => collectionProvider.duplicate(node)))
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.saveRequestAs', (node: CollectionNode) => {
-      collectionProvider.saveAs(node);
-    })
+    vscode.commands.registerCommand('tessra.saveRequestAs', (node: CollectionNode) => runTreeMutation(() => collectionProvider.saveAs(node)))
   );
 
   context.subscriptions.push(
@@ -889,24 +882,19 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.createEnvironment', () => {
-      environmentProvider.createEnvironment();
-    })
+    vscode.commands.registerCommand('tessra.createEnvironment', () => runTreeMutation(() => environmentProvider.createEnvironment()))
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.renameEnvironment', (env: Environment) => {
-      environmentProvider.renameEnvironment(env);
-    })
+    vscode.commands.registerCommand('tessra.renameEnvironment', (env: Environment) => runTreeMutation(() => environmentProvider.renameEnvironment(env)))
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.deleteEnvironment', (env: Environment) => {
-      environmentProvider.deleteEnvironment(env).then(() => {
-        updateStatusBar(envStatusBar, environmentProvider);
-        RequestPanel.currentPanel?.updateActiveEnv(environmentProvider.getActiveEnvironmentName());
-      });
-    })
+    vscode.commands.registerCommand('tessra.deleteEnvironment', (env: Environment) => runTreeMutation(async () => {
+      await environmentProvider.deleteEnvironment(env);
+      updateStatusBar(envStatusBar, environmentProvider);
+      RequestPanel.currentPanel?.updateActiveEnv(environmentProvider.getActiveEnvironmentName());
+    }))
   );
 
   context.subscriptions.push(

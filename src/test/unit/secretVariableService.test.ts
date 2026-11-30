@@ -159,6 +159,24 @@ describe('SecretVariableService', () => {
     assert.strictEqual(f.values.size, 1);
   });
 
+  it('keeps an existing secret addressable when the keychain rejects both delete and restore', async () => {
+    const variable = { ...plain(), value: '', secretRef: { id: randomUUID() } };
+    const owner = scope();
+    const key = secretStorageKey(owner, variable, variable.secretRef.id);
+    let rows: KeyValue[] = [variable];
+    const service = new SecretVariableService({
+      async get(id) { return id === key ? 'synthetic-retained' : undefined; },
+      async delete() { throw new Error('Keychain is read-only'); },
+      async store() { throw new Error('Keychain is read-only'); },
+    }, {
+      getVariables: () => structuredClone(rows),
+      compareAndSave(_scope, expected, next) { assert.deepStrictEqual(rows, expected); rows = structuredClone(next); },
+    });
+    await assert.rejects(service.remove(owner, variable.id!), code('unavailable'));
+    assert.deepStrictEqual(rows, [variable]);
+    assert.strictEqual(await service.reveal(owner, variable.id!), 'synthetic-retained');
+  });
+
   it('preserves the secret behind a concurrent renamed row after delete conflicts', async () => {
     const variable = plain(); const owner = scope(); const f = fixture([variable]);
     await f.service.convert(owner, variable.id!);
@@ -169,7 +187,7 @@ describe('SecretVariableService', () => {
       async get(key) { return f.values.get(key); },
       async delete(key) {
         f.values.delete(key);
-        rows = [{ ...rows[0], key: 'renamed' }];
+        rows = [{ ...reference, key: 'renamed' }];
       },
     }, {
       getVariables: () => structuredClone(rows),
@@ -187,15 +205,20 @@ describe('SecretVariableService', () => {
     const variable = { ...plain(), value: '', secretRef: { id: randomUUID() } };
     const owner = scope(); const key = secretStorageKey(owner, variable, variable.secretRef.id);
     const values = new Map([[key, 'synthetic-delete-recovery']]);
+    let rows: KeyValue[] = [variable];
     const service = new SecretVariableService({
       async get(id) { return values.get(id); },
       async store(id, value) { values.set(id, value); },
       async delete(id) { values.delete(id); throw new Error('Synthetic delete failure'); },
     }, {
-      getVariables: () => structuredClone([variable]),
-      compareAndSave() { assert.fail('a rejected deletion must not save the row'); },
+      getVariables: () => structuredClone(rows),
+      compareAndSave(_scope, expected, next) {
+        assert.deepStrictEqual(rows, expected);
+        rows = structuredClone(next);
+      },
     });
     await assert.rejects(service.remove(owner, variable.id!), code('unavailable'));
+    assert.deepStrictEqual(rows, [variable]);
     assert.strictEqual(await service.reveal(owner, variable.id!), 'synthetic-delete-recovery');
   });
 

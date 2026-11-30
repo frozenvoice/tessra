@@ -183,6 +183,7 @@ App-generated request metadata, history, code copies, diagnostics, and script lo
 - Content-Type based syntax highlighting
 - Automatic gzip, deflate, and Brotli response decoding
 - Text response charset decoding (including UTF-8, EUC-KR, and Shift_JIS), with warnings and original-byte saving for unsupported charsets or invalid bytes. See the [encoding policy](docs/http-response-encoding.md).
+- HTTP and SSE accept up to five compression layers. The response size limit applies to the wire bytes and to the output of each layer.
 - Quick copy actions for resolved URL, status line, raw headers, and response body
 - Save response body to file
 - Response compare with `Raw`, `Normalized`, and `Pretty` modes
@@ -238,7 +239,7 @@ Use `Tessra: Export Workspace Backup` and `Tessra: Import Workspace Backup` from
 
 Workspace variables are preserved in Tessra backups, but request variable resolution is driven by the active environment.
 
-Import replaces data in the active profile. Tessra first saves the current data under `globalStorage/backups/tessra-preimport-YYYYMMDD-HHmmss.tessra-backup.json`. If a file replacement fails, Tessra attempts to restore the original files. Restored request scripts require explicit trust in the request tab, including scripts you previously trusted in the source profile.
+Import replaces data in the active profile. Tessra first saves the current data under `globalStorage/backups/tessra-preimport-YYYYMMDD-HHmmss.tessra-backup.json`. If the extension host exits during file replacement, Tessra restores the original files on the next access to that profile. If recovery itself is interrupted, Tessra shows the recovery lock path and instructions. Restored request scripts require explicit trust in the request tab, including scripts you previously trusted in the source profile.
 
 Workspace Backup / Restore v1 does not include request history or open tabs / tab state. Explicitly protected variables export only references, including pending conversions. Import/restore creates fresh references and leaves their values needing input, even on the same machine. Postman environment exports retain Tessra reference metadata for this purpose. Plain variables, literal Authorization headers, and other unprotected values can still contain sensitive data; store backups securely. Protection does not scan or remove earlier backups, exports, history, or other copies.
 

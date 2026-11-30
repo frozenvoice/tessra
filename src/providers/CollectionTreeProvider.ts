@@ -12,6 +12,11 @@ export type CollectionNode =
 
 const MIME = 'application/vnd.tessra.collection-node';
 
+interface DraggedItem {
+  collectionId: string;
+  id: string;
+}
+
 interface CollectionFilter {
   terms: string[];
   methods: string[];
@@ -20,6 +25,7 @@ interface CollectionFilter {
 }
 
 interface SaveTarget {
+  collectionId: string;
   targetId: string;
   targetType: 'collection' | 'folder';
 }
@@ -249,30 +255,56 @@ export class CollectionTreeProvider
     // 컬렉션 자체는 드래그 불가
     const draggable = source.filter((n) => n.kind !== 'collection');
     if (draggable.length === 0) { return; }
-    dataTransfer.set(MIME, new vscode.DataTransferItem(
-      draggable.map((n) => (n as any).item.id)
-    ));
+    dataTransfer.set(MIME, new vscode.DataTransferItem({
+      profileId: this.storage.getWorkspaceProfileId(),
+      items: draggable.map(node => ({ collectionId: node.collectionId, id: node.item.id })),
+    }));
   }
 
   handleDrop(target: CollectionNode | undefined, dataTransfer: vscode.DataTransfer): void {
     const raw = dataTransfer.get(MIME);
     if (!raw) { return; }
-    const draggedIds: string[] = raw.value;
-    if (!draggedIds || draggedIds.length === 0) { return; }
+    const payload = raw.value;
+    if (!payload || payload.profileId !== this.storage.getWorkspaceProfileId() || !Array.isArray(payload.items)) { return; }
+    const dragged: DraggedItem[] = payload.items;
+    if (dragged.length === 0 || dragged.some(item => !item || typeof item.collectionId !== 'string' || typeof item.id !== 'string')) { return; }
     if (!target) {
       vscode.window.showWarningMessage(LocalizationService.t('collection.dropTarget'));
       return;
     }
 
     const collections = this.storage.getCollections();
-    if (this.isInvalidDropTarget(collections, draggedIds, target)) {
+    const targetCollectionId = target.kind === 'collection' ? target.collection.id : target.collectionId;
+    const owner = this.findUniqueCollection(collections, targetCollectionId);
+    if (!owner) {
+      vscode.window.showWarningMessage(LocalizationService.t('collection.targetChanged'));
+      return;
+    }
+    if (target.kind !== 'collection' && dragged.some(item => {
+      if (item.collectionId !== owner.id) { return false; }
+      const source = this.findInItems(owner.items, item.id);
+      return source && this.itemContainsId(source, target.item.id);
+    })) {
       vscode.window.showWarningMessage(LocalizationService.t('collection.dropInvalid'));
       return;
     }
 
+    for (const { collectionId, id } of dragged) {
+      const source = this.findUniqueCollection(collections, collectionId);
+      if (!source || !this.findInItems(source.items, id)) {
+        vscode.window.showWarningMessage(LocalizationService.t('collection.ambiguousIdentity'));
+        return;
+      }
+    }
+    if (target.kind !== 'collection' && !this.findInItems(owner.items, target.item.id)) {
+      vscode.window.showWarningMessage(LocalizationService.t('collection.ambiguousIdentity'));
+      return;
+    }
+
     const destination = target.kind === 'request'
-      ? this.findParentList(collections, target.item.id)
-      : this.getTargetItems(collections, {
+      ? this.findParentList([owner], target.item.id)
+      : this.getTargetItems([owner], {
+        collectionId: owner.id,
         targetType: target.kind,
         targetId: target.kind === 'collection' ? target.collection.id : target.item.id,
       });
@@ -283,8 +315,9 @@ export class CollectionTreeProvider
 
     // 드래그된 항목들 수집 후 원래 위치에서 제거
     const draggedItems: CollectionItem[] = [];
-    for (const id of draggedIds) {
-      const item = this.findAndRemove(collections, id);
+    for (const { collectionId, id } of dragged) {
+      const source = this.findUniqueCollection(collections, collectionId);
+      const item = source && this.removeAndReturn(source.items, id);
       if (item) { draggedItems.push(item); }
     }
     if (draggedItems.length === 0) { return; }
@@ -293,6 +326,18 @@ export class CollectionTreeProvider
       ? destination.findIndex(item => item.id === target.item.id) + 1
       : destination.length;
     destination.splice(index, 0, ...draggedItems);
+
+    const destinationIds = new Set<string>();
+    const pendingItems = [...owner.items];
+    while (pendingItems.length > 0) {
+      const item = pendingItems.pop()!;
+      if (destinationIds.has(item.id)) {
+        vscode.window.showWarningMessage(LocalizationService.t('collection.ambiguousIdentity'));
+        return;
+      }
+      destinationIds.add(item.id);
+      for (const child of item.children ?? []) { pendingItems.push(child); }
+    }
 
     this.storage.saveCollections(collections);
     this.refresh();
@@ -330,13 +375,17 @@ export class CollectionTreeProvider
       children: [],
     };
 
-    if (node.kind === 'collection') {
-      const col = collections.find((c) => c.id === node.collection.id);
-      col?.items.push(folder);
-    } else if (node.kind === 'folder') {
-      const target = this.findItem(collections, node.item.id);
-      target?.children?.push(folder);
+    const collectionId = node.kind === 'collection' ? node.collection.id : node.collectionId;
+    const targetItems = node.kind === 'request' ? undefined : this.getTargetItems(collections, {
+      collectionId,
+      targetId: node.kind === 'collection' ? node.collection.id : node.item.id,
+      targetType: node.kind,
+    });
+    if (!targetItems) {
+      vscode.window.showWarningMessage(LocalizationService.t('collection.targetChanged'));
+      return;
     }
+    targetItems.push(folder);
 
     this.storage.saveCollections(collections);
     this.refresh();
@@ -377,7 +426,17 @@ export class CollectionTreeProvider
 
     // 기존 요청 덮어쓰기
     if (requestData.requestId) {
-      const existing = this.findItemByRequestId(collections, requestData.requestId);
+      const matches = this.findItemsByRequestId(collections, requestData.requestId);
+      if (matches.length > 1) {
+        vscode.window.showWarningMessage(LocalizationService.t('collection.ambiguousIdentity'));
+        return null;
+      }
+      const match = matches[0];
+      if (match && !this.findUniqueCollection(collections, match.collectionId)) {
+        vscode.window.showWarningMessage(LocalizationService.t('collection.ambiguousIdentity'));
+        return null;
+      }
+      const existing = match?.item;
       if (existing?.request) {
         existing.request.name = existing.name;
         existing.request.requestType = requestData.requestType;
@@ -472,23 +531,17 @@ export class CollectionTreeProvider
   }
 
   // request.id로 CollectionItem 검색
-  private findItemByRequestId(collections: Collection[], requestId: string): CollectionItem | undefined {
-    for (const col of collections) {
-      const found = this.findInItemsByRequestId(col.items, requestId);
-      if (found) { return found; }
-    }
-    return undefined;
-  }
-
-  private findInItemsByRequestId(items: CollectionItem[], requestId: string): CollectionItem | undefined {
-    for (const item of items) {
-      if (item.request?.id === requestId) { return item; }
-      if (item.children) {
-        const found = this.findInItemsByRequestId(item.children, requestId);
-        if (found) { return found; }
+  private findItemsByRequestId(collections: Collection[], requestId: string): Array<{ collectionId: string; item: CollectionItem }> {
+    const matches: Array<{ collectionId: string; item: CollectionItem }> = [];
+    for (const collection of collections) {
+      const pending = [...collection.items];
+      while (pending.length > 0) {
+        const item = pending.pop()!;
+        if (item.request?.id === requestId) { matches.push({ collectionId: collection.id, item }); }
+        for (const child of item.children ?? []) { pending.push(child); }
       }
     }
-    return undefined;
+    return matches;
   }
 
   async rename(node: CollectionNode): Promise<void> {
@@ -499,15 +552,22 @@ export class CollectionTreeProvider
 
     const collections = this.storage.getCollections();
     if (node.kind === 'collection') {
-      const col = collections.find((c) => c.id === node.collection.id);
-      if (col) { col.name = newName; }
+      const col = this.findUniqueCollection(collections, node.collection.id);
+      if (!col) {
+        vscode.window.showWarningMessage(LocalizationService.t('collection.targetChanged'));
+        return;
+      }
+      col.name = newName;
     } else {
-      const item = this.findItem(collections, node.item.id);
-      if (item) {
-        item.name = newName;
-        if (item.request) {
-          item.request.name = newName;
-        }
+      const owner = this.findUniqueCollection(collections, node.collectionId);
+      const item = owner && this.findInItems(owner.items, node.item.id);
+      if (!item) {
+        vscode.window.showWarningMessage(LocalizationService.t('collection.targetChanged'));
+        return;
+      }
+      item.name = newName;
+      if (item.request) {
+        item.request.name = newName;
       }
     }
     this.storage.saveCollections(collections);
@@ -524,10 +584,19 @@ export class CollectionTreeProvider
 
     const collections = this.storage.getCollections();
     if (node.kind === 'collection') {
-      const idx = collections.findIndex((c) => c.id === node.collection.id);
-      if (idx >= 0) { collections.splice(idx, 1); }
+      const owner = this.findUniqueCollection(collections, node.collection.id);
+      if (!owner) {
+        vscode.window.showWarningMessage(LocalizationService.t('collection.targetChanged'));
+        return;
+      }
+      collections.splice(collections.indexOf(owner), 1);
     } else {
-      this.removeItemById(collections, node.item.id);
+      const owner = this.findUniqueCollection(collections, node.collectionId);
+      if (!owner || !this.findInItems(owner.items, node.item.id)) {
+        vscode.window.showWarningMessage(LocalizationService.t('collection.targetChanged'));
+        return;
+      }
+      this.removeAndReturn(owner.items, node.item.id);
     }
     this.storage.saveCollections(collections);
     this.refresh();
@@ -540,14 +609,20 @@ export class CollectionTreeProvider
     if (node.kind === 'collection') { return; }
 
     const collections = this.storage.getCollections();
-    const clone = this.deepCloneItem(node.item);
-    clone.name = `${node.item.name} Copy`;
+    const owner = this.findUniqueCollection(collections, node.collectionId);
+    const source = owner && this.findInItems(owner.items, node.item.id);
+    if (!owner || !source) {
+      vscode.window.showWarningMessage(LocalizationService.t('collection.targetChanged'));
+      return;
+    }
+    const clone = this.deepCloneItem(source);
+    clone.name = `${source.name} Copy`;
     if (clone.request) {
       clone.request.name = clone.name;
     }
 
     // 원본 바로 뒤에 삽입
-    const parentList = this.findParentList(collections, node.item.id);
+    const parentList = this.findParentList([owner], node.item.id);
     if (parentList) {
       const idx = parentList.findIndex((i) => i.id === node.item.id);
       parentList.splice(idx + 1, 0, clone);
@@ -562,6 +637,11 @@ export class CollectionTreeProvider
     if (node.kind === 'collection') { return; }
 
     const collections = this.storage.getCollections();
+    const sourceCollection = this.findUniqueCollection(collections, node.collectionId);
+    if (!sourceCollection || !this.findInItems(sourceCollection.items, node.item.id)) {
+      vscode.window.showWarningMessage(LocalizationService.t('collection.targetChanged'));
+      return;
+    }
     if (collections.length === 0) {
       vscode.window.showWarningMessage(LocalizationService.t('collection.none'));
       return;
@@ -588,10 +668,12 @@ export class CollectionTreeProvider
   }
 
   private getTargetItems(collections: Collection[], target: SaveTarget): CollectionItem[] | undefined {
+    const collection = this.findUniqueCollection(collections, target.collectionId);
+    if (!collection) { return undefined; }
     if (target.targetType === 'collection') {
-      return collections.find(c => c.id === target.targetId)?.items;
+      return collection.id === target.targetId ? collection.items : undefined;
     }
-    const folder = this.findItem(collections, target.targetId);
+    const folder = this.findInItems(collection.items, target.targetId);
     return folder?.type === 'folder' ? folder.children : undefined;
   }
 
@@ -629,40 +711,32 @@ export class CollectionTreeProvider
 
   // --- 유틸리티 ---
 
+  private findUniqueCollection(collections: Collection[], collectionId: string): Collection | undefined {
+    const matches = collections.filter(collection => collection.id === collectionId);
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
   private buildPickList(
     collections: Collection[]
   ): (vscode.QuickPickItem & SaveTarget)[] {
     const result: (vscode.QuickPickItem & SaveTarget)[] = [];
     for (const col of collections) {
-      result.push({ label: `$(folder-library) ${col.name}`, targetId: col.id, targetType: 'collection' });
-      this.addFolderPicks(col.items, col.name, result);
+      result.push({ label: `$(folder-library) ${col.name}`, collectionId: col.id, targetId: col.id, targetType: 'collection' });
+      this.addFolderPicks(col.items, col.name, col.id, result);
     }
     return result;
   }
 
   private addFolderPicks(
-    items: CollectionItem[], prefix: string,
+    items: CollectionItem[], prefix: string, collectionId: string,
     result: (vscode.QuickPickItem & SaveTarget)[]
   ): void {
     for (const item of items) {
       if (item.type === 'folder') {
-        result.push({ label: `$(folder) ${prefix} / ${item.name}`, targetId: item.id, targetType: 'folder' });
-        this.addFolderPicks(item.children ?? [], `${prefix} / ${item.name}`, result);
+        result.push({ label: `$(folder) ${prefix} / ${item.name}`, collectionId, targetId: item.id, targetType: 'folder' });
+        this.addFolderPicks(item.children ?? [], `${prefix} / ${item.name}`, collectionId, result);
       }
     }
-  }
-
-  private isInvalidDropTarget(
-    collections: Collection[],
-    draggedIds: string[],
-    target: CollectionNode | undefined
-  ): boolean {
-    if (!target || target.kind === 'collection') { return false; }
-    return draggedIds.some((draggedId) => {
-      if (draggedId === target.item.id) { return true; }
-      const draggedItem = this.findItem(collections, draggedId);
-      return draggedItem ? this.itemContainsId(draggedItem, target.item.id) : false;
-    });
   }
 
   // 폴더를 자기 자신/하위 폴더로 이동하는 경우를 차단
@@ -671,34 +745,21 @@ export class CollectionTreeProvider
     return (item.children ?? []).some((child) => this.itemContainsId(child, id));
   }
 
-  private findItem(collections: Collection[], id: string): CollectionItem | undefined {
-    for (const col of collections) {
-      const found = this.findInItems(col.items, id);
-      if (found) { return found; }
-    }
-    return undefined;
-  }
-
   private findInItems(items: CollectionItem[], id: string): CollectionItem | undefined {
-    for (const item of items) {
-      if (item.id === id) { return item; }
-      if (item.children) {
-        const found = this.findInItems(item.children, id);
-        if (found) { return found; }
+    let match: CollectionItem | undefined;
+    const pending = [...items];
+    while (pending.length > 0) {
+      const item = pending.pop()!;
+      if (item.id === id) {
+        if (match) { return undefined; }
+        match = item;
       }
+      for (const child of item.children ?? []) { pending.push(child); }
     }
-    return undefined;
+    return match;
   }
 
   // 항목을 찾아서 제거 후 반환
-  private findAndRemove(collections: Collection[], id: string): CollectionItem | undefined {
-    for (const col of collections) {
-      const result = this.removeAndReturn(col.items, id);
-      if (result) { return result; }
-    }
-    return undefined;
-  }
-
   private removeAndReturn(items: CollectionItem[], id: string): CollectionItem | undefined {
     const idx = items.findIndex((i) => i.id === id);
     if (idx >= 0) { return items.splice(idx, 1)[0]; }
@@ -730,21 +791,6 @@ export class CollectionTreeProvider
       }
     }
     return undefined;
-  }
-
-  private removeItemById(collections: Collection[], id: string): void {
-    for (const col of collections) {
-      if (this.removeFromItems(col.items, id)) { return; }
-    }
-  }
-
-  private removeFromItems(items: CollectionItem[], id: string): boolean {
-    const idx = items.findIndex((i) => i.id === id);
-    if (idx >= 0) { items.splice(idx, 1); return true; }
-    for (const item of items) {
-      if (item.children && this.removeFromItems(item.children, id)) { return true; }
-    }
-    return false;
   }
 
   private extractPath(url: string): string {

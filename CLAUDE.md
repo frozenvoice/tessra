@@ -106,7 +106,7 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 - Copy as cURL
 - OpenAPI import와 path parameter placeholder 변환
 - Tessra JSON collection import
-- Tessra workspace backup import는 파일 교체 실패 시 원본 복구를 시도한다. 복원한 컬렉션 안의 스크립트는 요청 탭에서 다시 신뢰해야 한다.
+- Tessra workspace backup import는 파일 교체 전 기존 5파일의 바이트·부재 상태를 기록한다. 교체 중 종료되면 다음 프로필 접근에서 원본을 복구하고, 복구 자체가 중단되면 잠금 경로와 수동 조치를 표시한다. 복원한 컬렉션 안의 스크립트는 요청 탭에서 다시 신뢰해야 한다.
 - Postman collection import / export
 - Postman environment import / export
 - 보호 변수의 workspace/Postman 환경 export는 참조만 포함하고 import/restore는 새 참조로 값 입력 필요 상태를 만든다. 앱이 생성하는 history/요청 metadata/코드/진단/스크립트 로그는 알려진 값과 일반 인코딩을 마스킹 또는 변수 참조로 보존한다. 실제 통신/서버 응답은 변경하지 않으며 신뢰된 script의 임의 변환/서버 echo를 완전히 검출한다는 보장은 없다.

@@ -5,6 +5,23 @@ import * as zlib from 'zlib';
 import { HttpService } from '../../services/HttpService';
 
 describe('HttpService incremental response limits', () => {
+  it('bounds concurrent compression layers even when every intermediate body is small', async () => {
+    const server = http.createServer((request, response) => {
+      const layers = request.url === '/five' ? 5 : 6;
+      let bytes: Buffer = Buffer.from('ok');
+      for (let i = 0; i < layers; i++) { bytes = zlib.gzipSync(bytes); }
+      response.writeHead(200, { 'Content-Encoding': Array(layers).fill('gzip').join(', ') });
+      response.end(bytes);
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
+      const client = new HttpService();
+      assert.strictEqual((await client.send('GET', url + '/five', [], '').promise).body, 'ok');
+      await assert.rejects(client.send('GET', url + '/six', [], '').promise, /content.encoding layers/i);
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+  });
+
   for (const [method, status] of [['HEAD', 200], ['GET', 204], ['GET', 304]] as const) {
     it(`accepts ${method} ${status} representation encoding headers without a body`, async () => {
       const server = http.createServer((_request, response) => {

@@ -2,6 +2,8 @@
 
 Tessra decompresses supported Content-Encoding layers as bytes arrive. It stops the response as soon as the wire bytes or the output of any layer exceed the configured size limit. After the stream ends, Tessra decodes text and reports the decompressed byte count. HEAD, 204 and 304 responses can carry encoding metadata with an empty body.
 
+A response can use up to five compression layers. Tessra counts the layers before it allocates any decoders. An identity encoding does not need a decoder.
+
 ## Charset selection
 
 Content-Type parameter names and encoding labels are case-insensitive. Whitespace and double- or single-quoted charset values are accepted. The first charset parameter wins. Other quoted parameters may contain semicolons without becoming charset parameters.

@@ -159,8 +159,9 @@ export class EnvironmentTreeProvider
     if (!newName || newName === env.name || this.storage.getWorkspaceProfileId() !== profileId) { return; }
 
     const envs = this.storage.getEnvironments();
-    const target = envs.find((e) => e.id === env.id);
-    if (target) { target.name = newName; }
+    const target = this.findChangeTarget(envs, env.id);
+    if (!target) { return; }
+    target.name = newName;
     this.storage.saveEnvironments(envs);
     this.refresh();
   }
@@ -176,8 +177,9 @@ export class EnvironmentTreeProvider
     if (confirm !== LocalizationService.t('warn.delete') || this.storage.getWorkspaceProfileId() !== profileId) { return; }
 
     const envs = this.storage.getEnvironments();
-    const idx = envs.findIndex((e) => e.id === env.id);
-    if (idx >= 0) { envs.splice(idx, 1); }
+    const target = this.findChangeTarget(envs, env.id);
+    if (!target) { return; }
+    envs.splice(envs.indexOf(target), 1);
     this.storage.saveEnvironments(envs);
 
     // Deactivate if the active environment was deleted.
@@ -185,6 +187,14 @@ export class EnvironmentTreeProvider
       this.activeEnvId = null;
     }
     this.refresh();
+  }
+
+  private findChangeTarget(environments: Environment[], id: string): Environment | undefined {
+    const matches = environments.filter(environment => environment.id === id);
+    if (matches.length > 1) {
+      vscode.window.showWarningMessage(LocalizationService.t('environment.ambiguousIdentity'));
+    }
+    return matches.length === 1 ? matches[0] : undefined;
   }
 
   // Return variables from the active environment.
