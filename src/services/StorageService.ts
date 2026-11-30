@@ -1451,7 +1451,9 @@ export class StorageService {
       if (!stat.isFile() || stat.isSymbolicLink()) { throw new Error('Recovery source is not a regular file.'); }
       return fs.readFileSync(recoveryPath);
     } catch {
-      throw new Error(`Workspace backup recovery marker is missing or unreadable at ${recoveryPath}. Preserve the entire profile, lock contents and pre-import backup. Restore or verify the profile against the pre-import backup before proceeding.`);
+      const lockPath = `${recoveryPath}.lock`;
+      const lockNotice = fs.existsSync(lockPath) ? `Workspace backup recovery is locked at ${lockPath}. ` : '';
+      throw new Error(`${lockNotice}Workspace backup recovery marker is missing or unreadable at ${recoveryPath}. Preserve the entire profile, lock contents and pre-import backup. Restore or verify the profile against the pre-import backup before proceeding.`);
     }
   }
 
