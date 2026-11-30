@@ -31,7 +31,7 @@
 - Enforce ordinary HTTP response byte limits while decompressing, including every intermediate layer, and limit HTTP and SSE responses to five compression layers.
 - Limit YAML bytes, nesting and nodes, reject ambiguous keys and unsupported aliases/merge keys, and keep remote references offline.
 - Save secret-variable removal before deleting the exact keychain value and preserve references during failure recovery. Interrupted operations can retain unreferenced keys in SecretStorage.
-- Preserve original store bytes and absent files before workspace backup replacement. Resume interrupted recovery when its recorded owner has exited, validate all originals before writing, retain incomplete recovery sources, and provide retry instructions for uncertain locks. Restored scripts require explicit trust again.
+- Preserve original store bytes and absent files before workspace backup replacement. Resume interrupted recovery with valid original data after its recorded owner has exited, validate all originals before writing, and retain incomplete recovery sources. Uncertain locks or missing recovery data trigger file and pre-import-backup checks. Restored scripts require explicit trust again.
 - Validate the existing JSON before saving even without a preceding read, preserving damaged stores and rejecting the save. Mask known secret values and sensitive URL fields in Runner reports.
 - Package selected product files through the VSIX allow list.
 
