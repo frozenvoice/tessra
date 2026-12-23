@@ -60,12 +60,8 @@ document.getElementById('defaultHeadersCloseBtn').addEventListener('click', () =
 });
 bindKvRow(defaultHeaderRows, { onChange: function() {} });
 document.getElementById('defaultHeadersSaveBtn').addEventListener('click', () => {
-  const headers = collectKv(defaultHeaderRows);
-  workspaceDefaultHeaders = headers;
-  refreshDefaultHeadersBanner(mainContent);
-  refreshStatusStrip(mainContent);
-  refreshRequestPreflight(mainContent);
-  vscode.postMessage({ type: 'saveDefaultHeaders', headers: headers });
+  // 저장이 확정되면 host가 loadDefaultHeaders로 상태 표시까지 갱신한다. 덮어쓰기를 취소하면 적용 중인 값은 그대로다.
+  vscode.postMessage({ type: 'saveDefaultHeaders', headers: collectKv(defaultHeaderRows) });
 });
 `;
 }

@@ -122,6 +122,34 @@ describe('Phase 4-2 Workspace profile rename & delete', () => {
     assert.deepStrictEqual(storage.listProfiles(), ['default', 'alpha']);
   });
 
+  it('lets a window that still uses the old name find a profile renamed elsewhere', () => {
+    let nameInB = 'alpha';
+    const context = { globalStorageUri: { fsPath: tmpRoot } } as never;
+    const a = new (loadStorageServiceWithProfile(() => 'default').StorageService)(context);
+    const b = new (loadStorageServiceWithProfile(() => nameInB).StorageService)(context);
+    b.saveCollections([{ id: 'c', name: 'Alpha', items: [] }]);
+    const id = b.getWorkspaceProfileId();
+
+    a.renameWorkspaceProfile('alpha', 'beta');
+    a.renameWorkspaceProfile('beta', 'gamma');
+    b.saveTabStateForProfile('alpha', [], 0);
+    assert.strictEqual(b.getCurrentWorkspaceProfileName(), 'gamma');
+    assert.strictEqual(b.getWorkspaceProfileId(), id);
+    assert.deepStrictEqual(b.getCollections().map(({ name }) => name), ['Alpha']);
+    assert.deepStrictEqual(a.listProfiles(), ['default', 'gamma']);
+
+    // 다시 시작한 창도 디스크의 기록으로 찾는다.
+    const restarted = new (loadStorageServiceWithProfile(() => 'beta').StorageService)(context);
+    assert.strictEqual(restarted.getCurrentWorkspaceProfileName(), 'gamma');
+
+    // 다른 프로필이 옛 이름을 가져가면 그 이름은 새 주인을 가리킨다.
+    nameInB = 'other'; b.saveCollections([]); nameInB = 'gamma';
+    a.renameWorkspaceProfile('other', 'alpha');
+    a.renameWorkspaceProfile('alpha', 'omega');
+    const later = new (loadStorageServiceWithProfile(() => 'alpha').StorageService)(context);
+    assert.strictEqual(later.getCurrentWorkspaceProfileName(), 'omega');
+  });
+
   it('refuses renaming default or colliding with existing profile names', () => {
     const { StorageService } = loadStorageServiceWithProfile(() => 'alpha');
     const storage = new StorageService({ globalStorageUri: { fsPath: tmpRoot } } as never);

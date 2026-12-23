@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { test, expect } from '../fixtures';
@@ -75,9 +76,18 @@ test.describe('E2E #34 Script trust and editing continuity', () => {
       await expect.poll(() => fs.readFileSync(environments, 'utf8')).toContain('envNameRenamed');
       await frame.locator('body').evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
       await expect(envValue).toBeFocused();
+      // 같은 프로필을 쓰는 다른 창이 그 사이에 추가한 변수는 이 창의 저장 뒤에도 남아야 한다.
+      const saved = JSON.parse(fs.readFileSync(environments, 'utf8'));
+      const edited = saved.find((env: { variables: Array<{ key: string }> }) => env.variables.some(({ key }) => key === 'envNameRenamed'));
+      edited.variables.push({ id: randomUUID(), key: 'addedElsewhere', value: 'other-window', enabled: true });
+      fs.writeFileSync(environments, JSON.stringify(saved, null, 2));
       await tessra.page.keyboard.press('End');
       await tessra.page.keyboard.type('-typed');
       await expect(envValue).toHaveValue('e2e-typed');
+      await expect.poll(() => fs.readFileSync(environments, 'utf8')).toContain('e2e-typed');
+      expect(fs.readFileSync(environments, 'utf8')).toContain('addedElsewhere');
+      await expect(frame.locator('[data-testid="environment-var-rows"] .js-env-key').last()).toHaveValue('addedElsewhere');
+      await expect(envValue).toBeFocused();
       await frame.locator('[data-testid="environment-disclosure-close"]').click();
 
       const body = frame.locator('[data-testid="request-body-editor"]');

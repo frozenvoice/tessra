@@ -18,6 +18,7 @@ export interface UrlQueryParts {
 
 const TEMPLATE_PATTERN = /(\{\{[^{}]+\}\})/;
 const PERCENT_BYTE_PATTERN = /(%[0-9A-Fa-f]{2})/;
+const PERCENT_RUN_PATTERN = /(?:%[0-9A-Fa-f]{2})+/g;
 // new URL()이 쿼리에서 그대로 두는 문자와 올바른 %XX만으로 된 조각은 다시 인코딩하지 않는다.
 const REUSABLE_SEGMENT_PATTERN = /^(?:[A-Za-z0-9\-._~!$'()*+,;:@/?=[\]{}|^]|%[0-9A-Fa-f]{2})*$/;
 
@@ -107,7 +108,8 @@ export function encodeQueryComponent(value: unknown): string {
 
 function encodeLiteral(value: string): string {
   // UTF-8이 아닌 %XX는 decodeQueryComponent가 원문으로 남긴 바이트다. %를 다시 인코딩하지 않는다.
-  if (value.includes('%') && !/%(?![0-9A-Fa-f]{2})/.test(value) && tryDecode(value) === undefined) {
+  // 같은 값에 섞인 단독 %만 %25로 바꾼다.
+  if (hasNonUtf8Bytes(value)) {
     return value
       .split(PERCENT_BYTE_PATTERN)
       .map((part, index) => index % 2 === 1 ? part : encodeURIComponent(part))
@@ -132,7 +134,15 @@ function parseSegments(query: string): Array<QueryPair & { raw: string }> {
 }
 
 function decodeQueryComponent(value: string): string {
-  return tryDecode(value.replace(/\+/g, ' ')) ?? value;
+  const spaced = value.replace(/\+/g, ' ');
+  const decoded = tryDecode(spaced);
+  if (decoded !== undefined) { return decoded; }
+  // 단독 % 때문에 실패했으면 올바른 %XX만 디코딩한다. UTF-8이 아닌 바이트가 있으면 모든 %XX를 원문으로 둔다.
+  return hasNonUtf8Bytes(spaced) ? spaced : spaced.replace(PERCENT_RUN_PATTERN, (run) => decodeURIComponent(run));
+}
+
+function hasNonUtf8Bytes(value: string): boolean {
+  return (value.match(PERCENT_RUN_PATTERN) ?? []).some((run) => tryDecode(run) === undefined);
 }
 
 function tryDecode(value: string): string | undefined {

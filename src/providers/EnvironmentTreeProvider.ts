@@ -159,7 +159,7 @@ export class EnvironmentTreeProvider
     if (!newName || newName === env.name || this.storage.getWorkspaceProfileId() !== profileId) { return; }
 
     const envs = this.storage.getEnvironments();
-    const target = this.findChangeTarget(envs, env.id);
+    const target = this.findChangeTarget(envs, env);
     if (!target) { return; }
     target.name = newName;
     this.storage.saveEnvironments(envs);
@@ -177,24 +177,30 @@ export class EnvironmentTreeProvider
     if (confirm !== LocalizationService.t('warn.delete') || this.storage.getWorkspaceProfileId() !== profileId) { return; }
 
     const envs = this.storage.getEnvironments();
-    const target = this.findChangeTarget(envs, env.id);
+    const target = this.findChangeTarget(envs, env);
     if (!target) { return; }
+    // ID가 중복되면 첫 번째 환경이 활성 환경으로 쓰인다. 뒤의 사본을 지울 때는 활성 상태를 유지한다.
+    const deletesActive = this.activeEnvId === env.id && envs.find((candidate) => candidate.id === env.id) === target;
     envs.splice(envs.indexOf(target), 1);
     this.storage.saveEnvironments(envs);
 
     // Deactivate if the active environment was deleted.
-    if (this.activeEnvId === env.id) {
+    if (deletesActive) {
       this.activeEnvId = null;
     }
     this.refresh();
   }
 
-  private findChangeTarget(environments: Environment[], id: string): Environment | undefined {
-    const matches = environments.filter(environment => environment.id === id);
-    if (matches.length > 1) {
+  // ID가 중복된 환경은 트리에 표시된 내용으로 고른다. 내용까지 같은 사본은 어느 쪽을 바꿔도 결과가 같다.
+  private findChangeTarget(environments: Environment[], selected: Environment): Environment | undefined {
+    const matches = environments.filter(environment => environment.id === selected.id);
+    if (matches.length <= 1) { return matches[0]; }
+    const expected = JSON.stringify(selected);
+    const target = matches.find(environment => JSON.stringify(environment) === expected);
+    if (!target) {
       vscode.window.showWarningMessage(LocalizationService.t('environment.ambiguousIdentity'));
     }
-    return matches.length === 1 ? matches[0] : undefined;
+    return target;
   }
 
   // Return variables from the active environment.

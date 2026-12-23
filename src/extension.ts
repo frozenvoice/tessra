@@ -717,6 +717,8 @@ export function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(
     vscode.commands.registerCommand('tessra.importWorkspaceBackup', async () => {
+      // 백업은 프로필 전체를 교체한다. 명령을 시작한 프로필이 그대로일 때만 가져온다.
+      const profileId = storage.getWorkspaceProfileId();
       const uris = await vscode.window.showOpenDialog({
         canSelectMany: false,
         filters: { 'JSON Files': ['json'] },
@@ -746,6 +748,10 @@ export function activate(context: vscode.ExtensionContext) {
 
       try {
         await RequestPanel.flushCurrentPanelState();
+        if (storage.getWorkspaceProfileId() !== profileId) {
+          vscode.window.showWarningMessage(t('warn.importProfileChanged'));
+          return;
+        }
         const result = storage.importWorkspaceBackup(backup, getTessraVersion());
         refreshWorkspaceScopedState({ reloadPanel: true });
         vscode.window.showInformationMessage(t('info.importedWorkspaceBackup', {
@@ -1102,6 +1108,7 @@ export function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(
     vscode.commands.registerCommand('tessra.changeWorkspaceProfile', async () => {
+      await followRenamedWorkspaceProfile();
       const current = storage.getWorkspaceProfileName();
       const existingProfiles = storage.listProfiles();
       const existingCustomProfiles = existingProfiles.filter((profileName) => profileName !== 'default');
@@ -1168,6 +1175,7 @@ export function activate(context: vscode.ExtensionContext) {
         const trimmedNewName = String(enteredNewName || '').trim();
         if (!trimmedNewName || trimmedNewName === target.label) { return; }
 
+        changingProfileName = true;
         try {
           if (target.label === current) {
             await RequestPanel.flushCurrentPanelState();
@@ -1196,6 +1204,8 @@ export function activate(context: vscode.ExtensionContext) {
           }));
         } catch (err: unknown) {
           vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err));
+        } finally {
+          changingProfileName = false;
         }
         return;
       }
@@ -1256,6 +1266,8 @@ export function activate(context: vscode.ExtensionContext) {
 
       try {
         await RequestPanel.flushCurrentPanelState();
+        // 이름을 바꾼 프로필의 옛 이름으로 만들면 이름이 바뀐 프로필이 아니라 새 프로필을 연다.
+        if (isCreatingNewProfile) { storage.releasePreviousProfileName(nextProfile); }
       } catch (error: unknown) {
         vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
         return;
@@ -1295,6 +1307,34 @@ export function activate(context: vscode.ExtensionContext) {
     },
   });
   context.subscriptions.push(requestPanelSerializer);
+
+  // 다른 창에서 이름을 바꾼 프로필이면 이 창의 설정도 새 이름으로 맞춘다. 저장소는 그 전에도 새 폴더를 사용한다.
+  let changingProfileName = false;
+  async function followRenamedWorkspaceProfile(): Promise<void> {
+    if (changingProfileName) { return; }
+    changingProfileName = true;
+    try {
+      const oldProfile = storage.getWorkspaceProfileName();
+      const newProfile = storage.getCurrentWorkspaceProfileName();
+      if (oldProfile === newProfile) { return; }
+      await RequestPanel.flushCurrentPanelState();
+      const configuration = vscode.workspace.getConfiguration('tessra');
+      const inspected = configuration.inspect<string>('workspaceProfile');
+      await configuration.update('workspaceProfile', newProfile,
+        inspected?.workspaceFolderValue !== undefined ? vscode.ConfigurationTarget.WorkspaceFolder
+          : inspected?.workspaceValue !== undefined ? vscode.ConfigurationTarget.Workspace
+            : vscode.ConfigurationTarget.Global);
+      vscode.window.showInformationMessage(t('info.followedRenamedProfile', { oldProfile, newProfile }));
+    } catch (error: unknown) {
+      vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      changingProfileName = false;
+    }
+  }
+  void followRenamedWorkspaceProfile();
+  context.subscriptions.push(vscode.window.onDidChangeWindowState((state) => {
+    if (state.focused) { void followRenamedWorkspaceProfile(); }
+  }));
 
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => {
     const displayLanguageChanged = event.affectsConfiguration('tessra.displayLanguage');

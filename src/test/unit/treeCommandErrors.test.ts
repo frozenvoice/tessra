@@ -61,7 +61,7 @@ describe('Tree command error delivery', () => {
         onDidChangeConfiguration: () => ({ dispose() {} }),
       },
       window: {
-        createTreeView: () => ({ dispose() {} }),
+        createTreeView: () => ({ dispose() {} }), onDidChangeWindowState: () => ({ dispose() {} }),
         createStatusBarItem: () => ({ show() {}, dispose() {} }),
         registerWebviewPanelSerializer: () => ({ dispose() {} }),
         showErrorMessage: (message: string) => { notices.push(message); return Promise.resolve(undefined); },

@@ -73,6 +73,8 @@ export class RequestPanel {
   private storageProfileName: string;
   private webviewSessionId = '';
   private latestTabDraft: StoredTabState | null = null;
+  // 기본 헤더 편집기에 마지막으로 보낸 저장 내용
+  private editingDefaultHeaders: string | undefined;
   private openTabs: StoredTabState['tabs'] = [];
   private webviewReady = false;
   private pendingWebviewMessages: unknown[] = [];
@@ -93,6 +95,9 @@ export class RequestPanel {
       isExecutionContextCurrent: (context) => this.isExecutionContextCurrent(context),
       postMessage: (message) => this.postMessage(message),
       variablesChanged: (environmentId) => this.variablesChanged(environmentId),
+      variablesConflicted: (keys) => {
+        vscode.window.showWarningMessage(LocalizationService.t('warn.variableEditConflict', { keys: keys.join(', ') }));
+      },
     });
     this.webSocketManager = new WebSocketManager(new WebSocketService(), {
       postMessage: (message: unknown) => this.postMessage(message),
@@ -403,11 +408,33 @@ export class RequestPanel {
 
   private sendDefaultHeadersToWebview(reveal = false): void {
     const headers = RequestPanel.storage.getDefaultHeaders();
+    this.editingDefaultHeaders = JSON.stringify(headers);
     this.postMessage({
       type: MessageType.LoadDefaultHeaders,
       headers,
       reveal,
     });
+  }
+
+  // 편집기를 연 뒤 다른 창에서 바뀐 기본 헤더는 확인 없이 덮어쓰지 않는다. 취소하면 편집 중인 행을 그대로 둔다.
+  private async saveDefaultHeaders(headers: KeyValue[], canSave: () => boolean): Promise<void> {
+    let confirmed = this.editingDefaultHeaders;
+    let saved = JSON.stringify(RequestPanel.storage.getDefaultHeaders());
+    while (confirmed !== undefined && saved !== confirmed && saved !== JSON.stringify(headers)) {
+      const overwrite = LocalizationService.t('action.overwrite');
+      const load = LocalizationService.t('action.loadSaved');
+      const choice = await vscode.window.showWarningMessage(
+        LocalizationService.t('warn.defaultHeadersChangedElsewhere'), { modal: true }, overwrite, load);
+      if (!canSave()) { return; }
+      if (choice === load) { this.sendDefaultHeadersToWebview(true); return; }
+      if (choice !== overwrite) { return; }
+      // 질문이 떠 있는 동안 다시 바뀌었으면 한 번 더 묻는다.
+      confirmed = saved;
+      saved = JSON.stringify(RequestPanel.storage.getDefaultHeaders());
+    }
+    RequestPanel.storage.saveDefaultHeaders(headers);
+    this.sendDefaultHeadersToWebview(true);
+    vscode.window.showInformationMessage(LocalizationService.t('panel.savedDefaultHeaders'));
   }
 
   // 컬렉션 전체 실행 (재귀적으로 하위 폴더 포함)
@@ -578,9 +605,7 @@ export class RequestPanel {
         }
         break;
       case MessageType.SaveDefaultHeaders:
-        RequestPanel.storage.saveDefaultHeaders(message.headers);
-        this.sendDefaultHeadersToWebview(true);
-        vscode.window.showInformationMessage(LocalizationService.t('panel.savedDefaultHeaders'));
+        await this.saveDefaultHeaders(message.headers, canReply);
         break;
       case MessageType.SaveTabState:
       case MessageType.UpdateTabDraft: {
