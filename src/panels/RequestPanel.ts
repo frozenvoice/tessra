@@ -73,6 +73,7 @@ export class RequestPanel {
   private storageProfileName: string;
   private webviewSessionId = '';
   private latestTabDraft: StoredTabState | null = null;
+  private openTabs: StoredTabState['tabs'] = [];
   private webviewReady = false;
   private pendingWebviewMessages: unknown[] = [];
   private pendingFlushResolvers = new Map<string, (error?: Error) => void>();
@@ -145,7 +146,14 @@ export class RequestPanel {
     // Restore saved tab state.
     this.restoreTabState();
     const draft = this.readScopedDraft(serializedDraft);
-    if (draft) { this.pendingRestore = draft; this.latestTabDraft = draft; }
+    if (draft) {
+      // 소유 기록이 없던 이전 버전에서 온 초안은 기존 저장본을 이 창의 이전 상태로 본다.
+      if (!RequestPanel.storage.hasTabOwnership(this.storageProfileName)) {
+        RequestPanel.storage.adoptTabState(this.storageProfileName, this.pendingRestore);
+      }
+      this.pendingRestore = draft;
+      this.latestTabDraft = draft;
+    }
   }
 
   // Prepare saved tab state for the webview.
@@ -236,6 +244,7 @@ export class RequestPanel {
     RequestPanel.currentPanel.persistLatestTabDraft();
     RequestPanel.currentPanel.invalidateExecutions();
     RequestPanel.currentPanel.latestTabDraft = null;
+    RequestPanel.currentPanel.openTabs = [];
     RequestPanel.currentPanel.storageProfileName = RequestPanel.storage.getWorkspaceProfileName();
     RequestPanel.currentPanel.pendingRestore = RequestPanel.storage.getTabState();
     RequestPanel.currentPanel.reloadWebview();
@@ -283,6 +292,7 @@ export class RequestPanel {
       strings: LocalizationService.getStrings(displayLanguage),
       dateLocale: LocalizationService.getDateLocale(displayLanguage),
       requestPanelTheme,
+      allowInsecureCertificates: this.getAllowInsecureCertificates(),
     });
   }
 
@@ -291,6 +301,10 @@ export class RequestPanel {
   }
 
   public loadRequest(req: Request) {
+    // 이미 열린 요청은 Webview가 기존 탭으로 이동하므로, 그 탭을 연 시점의 기준을 유지한다.
+    if (req.id && !this.openTabs.some((tab) => tab.requestId === req.id)) {
+      RequestPanel.collectionProvider.rememberOpenedRequest(req.id, req);
+    }
     this.postMessage({
       type: MessageType.LoadRequest,
       requestId: req.id,
@@ -441,6 +455,8 @@ export class RequestPanel {
           compareSettings: state.compareSettings,
           replace: true,
         });
+        if (!webviewDraft) { RequestPanel.storage.adoptTabState(this.storageProfileName, state); }
+        this.trackRestoredTabs(state);
       }
       this.pendingRestore = null;
       this.updateActiveEnv(RequestPanel.environmentProvider.getActiveEnvironmentName());
@@ -571,6 +587,7 @@ export class RequestPanel {
         const state = RequestPanel.storage.validateTabState(message);
         if (state) {
           this.latestTabDraft = state;
+          this.openTabs = state.tabs;
           if (message.type === MessageType.SaveTabState) {
             RequestPanel.storage.saveTabState(state.tabs, state.activeIndex, state.compareSettings);
           }
@@ -716,6 +733,16 @@ export class RequestPanel {
       environmentId: RequestPanel.environmentProvider.activeEnvId,
       generation: this.executionGeneration,
     };
+  }
+
+  // 저장된 탭은 언제 요청을 열었는지 알 수 없다. 복원 시점 이후의 다른 창 저장부터 확인한다.
+  private trackRestoredTabs(state: StoredTabState): void {
+    this.openTabs = state.tabs;
+    for (const { requestId } of state.tabs) {
+      if (requestId && !RequestPanel.collectionProvider.hasOpenedRequest(requestId)) {
+        RequestPanel.collectionProvider.rememberOpenedRequest(requestId);
+      }
+    }
   }
 
   private readScopedDraft(value: unknown): StoredTabState | null {
@@ -937,6 +964,7 @@ export class RequestPanel {
   // ===================================================================
   private getHtmlContent(): string {
     return getRequestPanelHtml({
+      allowInsecureCertificates: this.getAllowInsecureCertificates(),
       webview: this.panel.webview,
       extensionUri: this.extensionUri,
       nonce: RequestPanel.createNonce(),

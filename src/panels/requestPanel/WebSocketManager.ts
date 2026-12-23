@@ -210,9 +210,9 @@ export class WebSocketManager {
       void this.resolvePayload(message.tabId, session, message.message ?? '').then((resolved) => {
         if (!resolved) { return; }
         try { this.sendText(message.tabId, session, resolved.payload, resolved.redactor); }
-        catch (error) { this.postError(message.tabId, error, resolved.redactor); }
+        catch (error) { this.postSendFailure(message.tabId, error, resolved.redactor); }
       }).catch((error) => {
-        if (this.isSessionCurrent(message.tabId, session)) { this.postError(message.tabId, error, session.redactor); }
+        if (this.isSessionCurrent(message.tabId, session)) { this.postSendFailure(message.tabId, error, session.redactor); }
       });
       return;
     }
@@ -220,13 +220,7 @@ export class WebSocketManager {
       const payload = VariableService.resolve(message.message ?? '', this.host.getActiveVariables());
       this.sendText(message.tabId, session, payload);
     } catch (error: unknown) {
-      this.host.postMessage({
-        type: MessageType.WebSocketStatus,
-        tabId: message.tabId,
-        status: 'error',
-        error: error instanceof Error ? error.message : String(error),
-        errorDetail: error instanceof Error ? this.summarizeError(error) : undefined,
-      });
+      this.postSendFailure(message.tabId, error, session.redactor);
     }
   }
 
@@ -290,10 +284,10 @@ export class WebSocketManager {
         void this.resolvePayload(tabId, session, rawPayload).then((resolved) => {
           if (!resolved) { return; }
           try { connection.sendPing(resolved.payload); }
-          catch (error) { this.stopKeepAlive(tabId, session); this.postError(tabId, error, resolved.redactor); return; }
+          catch (error) { this.failKeepAlive(tabId, session, error, resolved.redactor); return; }
           this.postSystemMessage(tabId, LocalizationService.t('panel.websocketKeepAlivePingSent'));
         }).catch((error) => {
-          if (this.isSessionCurrent(tabId, session)) { this.stopKeepAlive(tabId, session); this.postError(tabId, error, session.redactor); }
+          if (this.isSessionCurrent(tabId, session)) { this.failKeepAlive(tabId, session, error, session.redactor); }
         }).finally(() => { session.keepAliveBusy = false; });
         return;
       }
@@ -302,19 +296,7 @@ export class WebSocketManager {
         activeSession.connection.sendPing(payload);
         this.postSystemMessage(tabId, LocalizationService.t('panel.websocketKeepAlivePingSent'));
       } catch (error: unknown) {
-        const messageText = error instanceof Error ? error.message : String(error);
-        this.postSystemMessage(
-          tabId,
-          LocalizationService.t('panel.websocketKeepAliveSendFailed', { message: messageText })
-        );
-        this.stopKeepAlive(tabId, activeSession);
-        this.host.postMessage({
-          type: MessageType.WebSocketStatus,
-          tabId,
-          status: 'error',
-          error: messageText,
-          errorDetail: error instanceof Error ? this.summarizeError(error) : undefined,
-        });
+        this.failKeepAlive(tabId, activeSession, error, activeSession.redactor);
       }
     }, intervalSeconds * 1000);
   }
@@ -362,6 +344,21 @@ export class WebSocketManager {
 
   private postError(tabId: string, error: unknown, redactor = new SecretRedactor([])): void {
     this.host.postMessage({ type: MessageType.WebSocketStatus, tabId, status: 'error', error: secretDiagnostic(error, redactor) });
+  }
+
+  // 변수 오류 등으로 한 메시지를 보내지 못해도 소켓은 살아 있다. 상태를 error로 바꾸면 화면이
+  // Connect로 돌아가 살아 있는 연결을 끊거나 다시 보낼 수 없으므로 로그로만 알린다.
+  // 소켓 자체의 실패는 connection의 error/close 이벤트가 상태를 바꾼다.
+  private postSendFailure(tabId: string, error: unknown, redactor: SecretRedactor): void {
+    this.postSystemMessage(tabId, LocalizationService.t('panel.websocketSendFailed', { message: secretDiagnostic(error, redactor) }));
+  }
+
+  private failKeepAlive(tabId: string, session: WebSocketSession, error: unknown, redactor: SecretRedactor): void {
+    this.postSystemMessage(
+      tabId,
+      LocalizationService.t('panel.websocketKeepAliveSendFailed', { message: secretDiagnostic(error, redactor) })
+    );
+    this.stopKeepAlive(tabId, session);
   }
 
   private postSystemMessage(tabId: string, data: string): void {

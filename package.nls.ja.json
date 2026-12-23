@@ -2,7 +2,7 @@
   "displayName": "Tessra - API Client",
   "description": "VS Code 向けのシンプルなオフライン優先 API テストツールです。ログイン、クラウド、制限はありません。",
   "configuration.historyMaxItems.description": "保持するピン留めされていない履歴項目の最大数です。ピン留めされた項目は保持されるため、履歴全体の件数がこの上限を超える場合があります。",
-  "configuration.allowInsecureCertificates.description": "自己署名証明書を使う HTTPS リクエストでのみ、HTTPS 証明書の検証を無効にします。必要な場合だけ使用してください。",
+  "configuration.allowInsecureCertificates.description": "TLS 設定が既定のリクエストで HTTPS・WSS 証明書の検証を無効にします。必要な場合だけ使用してください。ユーザー設定でのみ有効にでき、ワークスペース設定では有効にできません。",
   "configuration.scriptTimeoutMs.description": "pre-request と test script の実行を Tessra が停止するまでの最大時間（ミリ秒）です。値は 100〜30000ms に制限されます。",
   "configuration.displayLanguage.description": "Tessra のパネル、プロンプト、通知、アプリ内ガイドで使用する表示言語です。一致するガイドファイルがある場合だけローカライズされたガイドを使用し、ない場合は英語に戻ります。VS Code の設定ラベルとコマンド名は引き続き VS Code の locale に従います。",
   "configuration.requestPanelTheme.description": "Tessra リクエストパネルの色/トークンスキンです。プリセットは Quiet Instrument レイアウトを共有し、アクセント・メソッド色の強さ・サーフェスのティント・ボーダーのコントラストだけが変わります。",

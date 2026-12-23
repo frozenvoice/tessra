@@ -105,6 +105,16 @@ describe('History tree snapshot consumers', () => {
     assert.deepStrictEqual(storage.getHistory().map((item) => item.id), fixture.map((item) => item.id));
   });
 
+  it('treats entries that were never pinned as pinned:no', () => {
+    const fresh = entry('fresh');
+    delete fresh.pinned;
+    storage.saveHistory([fresh, entry('unpinned'), entry('pinned', 'GET', true)]);
+    provider.filterText = 'pinned:no';
+    assert.strictEqual(provider.visibleCount, 2);
+    provider.filterText = 'pinned:yes';
+    assert.strictEqual(provider.visibleCount, 1);
+  });
+
   it('detects external edit/delete/restore through children or visibleCount without an explicit refresh', () => {
     storage.saveHistory([entry('initial')]);
     const groups = provider.getChildren();

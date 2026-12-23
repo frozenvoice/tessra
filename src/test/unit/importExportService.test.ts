@@ -1,6 +1,7 @@
 import * as assert from 'assert';
 import { randomUUID } from 'crypto';
 import { ImportExportService } from '../../services/ImportExportService';
+import { buildUrl } from '../../panels/requestPanel/requestUtils';
 
 describe('ImportExportService', () => {
   it('exports only explicit secret metadata for protected and interrupted environment variables', () => {
@@ -153,6 +154,74 @@ describe('ImportExportService', () => {
     assert.ok(request.scripts?.test.includes('pm.test'));
     assert.strictEqual(request.disableScripts, true);
     assert.strictEqual(request.scriptsTrusted, false);
+  });
+
+  function importItems(document: Record<string, unknown>) {
+    return ImportExportService.importDocuments([{
+      info: { name: 'C', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' }, ...document,
+    }]);
+  }
+
+  it('item.event의 스크립트를 가져오고 신뢰 전까지 비활성으로 둔다', () => {
+    const event = (listen: string, exec: string) => ({ listen, script: { exec: [exec] } });
+    const request = importItems({ item: [{ name: 'R', event: [event('prerequest', 'a();'), event('test', 'b();')],
+      request: { method: 'GET', url: 'https://e.test' } }] }).collections[0].items[0].request!;
+    assert.deepStrictEqual(request.scripts, { preRequest: 'a();', test: 'b();' });
+    assert.strictEqual(request.scriptsTrusted, false);
+    assert.strictEqual(request.disableScripts, true);
+  });
+
+  it('컬렉션·폴더 인증을 요청에 적용하고 noauth와 자체 인증을 우선한다', () => {
+    const bearer = (token: string) => ({ type: 'bearer', bearer: [{ key: 'token', value: token }] });
+    const request = (auth?: unknown) => ({ method: 'GET', url: 'https://e.test', auth });
+    const { collections, warnings } = importItems({ auth: bearer('{{root}}'), item: [
+      { name: 'inherits', request: request() },
+      { name: 'none', request: request({ type: 'noauth' }) },
+      { name: 'folder', auth: { type: 'basic', basic: { username: 'u', password: 'p' } }, item: [
+        { name: 'nested', request: request() }, { name: 'own', request: request(bearer('own')) },
+      ] },
+    ] });
+    const [inherits, none, folder] = collections[0].items;
+    assert.deepStrictEqual(inherits.request!.auth, { type: 'bearer', bearer: { token: '{{root}}' } });
+    assert.deepStrictEqual(none.request!.auth, { type: 'none' });
+    assert.deepStrictEqual(folder.children![0].request!.auth, { type: 'basic', basic: { username: 'u', password: 'p' } });
+    assert.deepStrictEqual(folder.children![1].request!.auth, { type: 'bearer', bearer: { token: 'own' } });
+    assert.deepStrictEqual(warnings, []);
+  });
+
+  it('적용하지 못한 인증과 상위 스크립트를 경고로 돌려준다', () => {
+    const { warnings } = importItems({
+      event: [{ listen: 'prerequest', script: { exec: 'setup();' } }],
+      item: [{ name: 'signed', request: { method: 'GET', url: 'https://e.test', auth: { type: 'awsv4' } } }],
+    });
+    assert.deepStrictEqual(warnings, [
+      { kind: 'containerScripts', name: 'C' },
+      { kind: 'unsupportedAuth', name: 'signed', detail: 'awsv4' },
+    ]);
+  });
+
+  it('URL의 {{변수}}와 원문 쿼리를 보존한다', () => {
+    const importUrl = (url: unknown) => {
+      const request = importItems({ item: [{ name: 'R', request: { method: 'GET', url } }] }).collections[0].items[0].request!;
+      return { url: request.url, params: request.params, sent: buildUrl(request.url, request.params) };
+    };
+    const variable = importUrl('https://{{host}}/v1/{{id}}?q={{term}}');
+    assert.strictEqual(variable.url, 'https://{{host}}/v1/{{id}}');
+    assert.deepStrictEqual(variable.params, [{ key: 'q', value: '{{term}}', enabled: true }]);
+    for (const raw of ['https://e.test/s?wsdl', 'https://e.test/s?q=%B0%A1', 'https://e.test/s?q=a+b', 'https://e.test/p?x=a%20b#top']) {
+      assert.strictEqual(importUrl(raw).sent, raw);
+    }
+    const declared = importUrl({ raw: 'https://e.test/s?q=a%20b', query: [
+      { key: 'q', value: 'a%20b' }, { key: 'debug', value: '1', disabled: true },
+    ] });
+    assert.deepStrictEqual(declared.params, [{ key: 'q', value: 'a b', enabled: true }, { key: 'debug', value: '1', enabled: false }]);
+    assert.strictEqual(declared.sent, 'https://e.test/s?q=a%20b');
+  });
+
+  it('urlencoded 본문의 {{변수}}를 인코딩하지 않는다', () => {
+    const body = importItems({ item: [{ name: 'R', request: { method: 'POST', url: 'https://e.test', body: { mode: 'urlencoded',
+      urlencoded: [{ key: 'token', value: '{{token}}' }, { key: 'q', value: 'a b' }] } } }] }).collections[0].items[0].request!.body;
+    assert.strictEqual(body, 'token={{token}}&q=a%20b');
   });
 
   it('exports form-urlencoded values using the first equals and plus as a space', () => {

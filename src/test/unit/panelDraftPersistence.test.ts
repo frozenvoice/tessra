@@ -39,12 +39,13 @@ describe('RequestPanel draft persistence', () => {
     loader._load = function(name: unknown, ...args: unknown[]) {
       if (name === 'vscode') {
         return { workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
-          window: { showWarningMessage() {}, showErrorMessage: (message: string) => errors.push(message),
+          window: { showWarningMessage() {}, showInformationMessage() {}, showErrorMessage: (message: string) => errors.push(message),
             showOpenDialog: () => pickFile() } };
       }
       return originalLoad.apply(this, [name, ...args]);
     };
     delete require.cache[require.resolve('../../panels/RequestPanel')];
+    delete require.cache[require.resolve('../../services/StorageService')];
     try {
       Panel = require('../../panels/RequestPanel').RequestPanel;
       const Storage = require('../../services/StorageService').StorageService;
@@ -93,6 +94,81 @@ describe('RequestPanel draft persistence', () => {
       assert.deepStrictEqual(errors, []);
     });
   }
+
+  it('saves the cached draft under the new name when the active profile is renamed', () => {
+    profile = 'alpha';
+    storage.saveCollections([]);
+    panel.storageProfileName = profile;
+    storage.renameWorkspaceProfile('alpha', 'beta');
+    profile = 'beta';
+    Panel.reloadCurrentPanelForStorageChange();
+    assert.deepStrictEqual(storage.listProfiles(), ['default', 'beta']);
+    assert.strictEqual(storage.getTabState()?.tabs[0].url, '/latest');
+    assert.strictEqual(panel.pendingRestore?.tabs[0].url, '/latest');
+    assert.strictEqual(panel.storageProfileName, 'beta');
+    assert.deepStrictEqual(errors, []);
+  });
+
+  describe('shared profile state', () => {
+    const post = (type: string, state: object = {}) => panel.handleMessage({ type, sessionId: 'session', ...state });
+    const tabs = () => storage.getTabState()?.tabs.map(tab => tab.url);
+    let remembered: Array<[string, string | undefined]>;
+
+    beforeEach(() => {
+      remembered = [];
+      Panel.environmentProvider = { getActiveEnvironmentName: () => null, activeEnvId: null } as never;
+      Panel.collectionProvider = {
+        hasOpenedRequest: (id: string) => remembered.some(([known]) => known === id),
+        rememberOpenedRequest: (id: string, request?: { url: string }) => { remembered.push([id, request?.url]); },
+      } as never;
+    });
+
+    it('replaces tabs it restored from disk instead of keeping their previous drafts', async () => {
+      fs.writeFileSync(path.join(root, 'tab-state.json'), JSON.stringify(draft('/restored')), 'utf8');
+      await post('webviewReady');
+      await post(MessageType.SaveTabState, draft('/edited'));
+      assert.deepStrictEqual(tabs(), ['/edited']);
+    });
+
+    it('keeps unseen tabs from another window when the webview restores its own draft', async () => {
+      storage.saveTabState(draft('/mine before reload').tabs, 0);
+      const saved = storage.getTabState()!;
+      fs.writeFileSync(path.join(root, 'tab-state.json'), JSON.stringify({ ...saved, tabs: [...saved.tabs, ...draft('/other window').tabs] }), 'utf8');
+      await post('webviewReady', { webviewDraft: { profileName: 'default', ...draft('/mine') } });
+      await post(MessageType.SaveTabState, draft('/mine'));
+      assert.deepStrictEqual(tabs(), ['/mine', '/other window']);
+    });
+
+    it('treats the stored state as its own when a serialized draft predates ownership records', () => {
+      fs.writeFileSync(path.join(root, 'tab-state.json'), JSON.stringify(draft('/older')), 'utf8');
+      const event = () => ({ dispose() {} });
+      const prototype = Panel.prototype as unknown as { getHtmlContent(): string };
+      prototype.getHtmlContent = () => '';
+      Panel.revive({ webview: { html: '', onDidReceiveMessage: event, postMessage: async () => true }, onDidDispose: event } as never,
+        {} as never, { profileName: 'default', ...draft('/newer') });
+      (Panel.currentPanel as unknown as DraftPanel).dispose();
+      assert.deepStrictEqual(tabs(), ['/newer']);
+    });
+
+    it('records the opened request content once until its tab is closed', async () => {
+      const withRequest = { ...draft('/v1'), tabs: [{ ...draft('/v1').tabs[0], requestId: 'r' }] };
+      const load = (url: string) => (panel as unknown as RequestPanel).loadRequest({ ...draft(url).tabs[0], id: 'r', name: 'R' });
+      Object.assign(panel, { openTabs: [] });
+      load('/v1');
+      await post(MessageType.UpdateTabDraft, withRequest);
+      load('/v2');
+      await post(MessageType.UpdateTabDraft, draft('/unrelated'));
+      load('/v3');
+      assert.deepStrictEqual(remembered, [['r', '/v1'], ['r', '/v3']]);
+    });
+
+    it('uses the stored request as the baseline for restored request tabs', async () => {
+      storage.saveTabState([{ ...draft('/v1').tabs[0], requestId: 'r' }], 0);
+      await post('webviewReady');
+      await post('webviewReady');
+      assert.deepStrictEqual(remembered, [['r', undefined]]);
+    });
+  });
 
   it('waits past the old 250ms deadline and resolves only after saving the matching acknowledgement', async () => {
     let resolved = false;

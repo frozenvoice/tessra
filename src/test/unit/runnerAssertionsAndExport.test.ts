@@ -162,6 +162,43 @@ pm.test('body check fails intentionally', () => pm.expect(pm.response.json().ok)
     }
   });
 
+  it('테스트가 있으면 테스트 결과로, 없으면 HTTP 상태로 성공을 판단하고 저장된 JSON 요청에 Content-Type을 붙인다', async () => {
+    const CollectionRunner = loadCollectionRunner();
+    const contentTypes: Array<string | undefined> = [];
+    const server = http.createServer((req, res) => { contentTypes.push(req.headers['content-type']); res.writeHead(404); res.end('{}'); });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/missing`;
+    try {
+      const posted: Array<Record<string, unknown>> = [];
+      const host: CollectionRunnerHost = {
+        captureExecutionContext: () => ({ profileName: 'default', profileId: 'default', environmentId: null, generation: 1 }),
+        isExecutionContextCurrent: () => true,
+        postMessage: (msg) => posted.push(msg as Record<string, unknown>),
+        getActiveVariables: () => [],
+        getDefaultHeaders: () => [],
+        getAllowInsecureCertificates: () => false,
+        getScriptTimeoutMs: () => 2000,
+        saveEnvironmentChanges: () => undefined,
+        saveToHistory: () => undefined,
+        refreshHistory: () => undefined,
+      };
+      const cases = [
+        { name: 'expected 404', script: "pm.test('404', () => pm.expect(pm.response.code).to.equal(404));", failed: false },
+        { name: 'wrong expectation', script: "pm.test('200', () => pm.expect(pm.response.code).to.equal(200));", failed: true },
+        { name: 'no tests', script: '', failed: true },
+        { name: 'script error', script: "pm.test('404', () => pm.expect(pm.response.code).to.equal(404)); throw new Error('boom');", failed: true },
+      ];
+      const items: CollectionItem[] = cases.map(({ name, script }) => ({ id: name, type: 'request', name,
+        request: { ...makeRequest(name, name, url, script), method: 'POST', body: '{}', bodyType: 'json' } }));
+      await new CollectionRunner(new HttpService(), host).runCollection('Expected failures', items);
+      const progress = posted.filter((message) => message.type === MessageType.RunCollectionProgress);
+      assert.deepStrictEqual(progress.map((message) => message.requestFailed), cases.map((entry) => entry.failed));
+      assert.deepStrictEqual(contentTypes, cases.map(() => 'application/json'));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it('produces syntactically valid Runner client script and formats escaped report sections', () => {
     assert.doesNotThrow(() => new vm.Script(getRequestPanelRunnerClientScript()));
     const sampleJson = formatCollectionRunReportJson({

@@ -507,6 +507,7 @@ function renderHtml(template: string): string {
     'localizedStrings',
     'dateLocale',
     'LocalizationService',
+    'allowInsecureCertificates',
     `return \`${template.replace(/`/g, '\\`')}\`;`
   ) as (
     csp: string,
@@ -520,7 +521,8 @@ function renderHtml(template: string): string {
     profileName: string,
     localizedStrings: string,
     dateLocale: string,
-    localizationService: { t: (key: string) => string }
+    localizationService: { t: (key: string) => string },
+    allowInsecureCertificates: boolean
   ) => string;
 
   return factory(
@@ -537,7 +539,8 @@ function renderHtml(template: string): string {
     'en-US',
     {
       t: (key: string) => TEST_STRINGS[key] ?? key,
-    }
+    },
+    false
   );
 }
 
@@ -2126,10 +2129,31 @@ describe('RequestPanel Webview', () => {
     assert.match(script, /function hasExecutableScripts\(scripts\)/);
     assert.match(script, /function ensureTrustedScriptsBeforeSend\(tab\)/);
     assert.match(script, /tab\.scriptsTrusted !== false/);
-    assert.match(script, /window\.confirm\(tr\('webview\.importedScriptsTrustPrompt'\)\)/);
+    // VS Code Webview에서는 네이티브 대화상자가 표시되지 않는다.
+    assert.doesNotMatch(script, /(?:window\.|\b)(?:confirm|alert|prompt)\(/);
     assert.match(script, /tab\.scriptsTrusted = true;/);
     assert.match(script, /if \(!ensureTrustedScriptsBeforeSend\(tab\)\) return;/);
     assert.match(script, /scriptsTrusted: tab\.scriptsTrusted !== false/);
+  });
+
+  it('saves a draft without a URL when closing instead of silently discarding it', () => {
+    const messages: Array<Record<string, unknown>> = [];
+    const closed: string[] = [];
+    let choose: (action: string) => void = () => undefined;
+    const context = vm.createContext({
+      tabs: [{ id: 'tab_1', url: '', body: 'draft body' }], activeTabId: 'tab_1', _pendingCloseAfterSave: null,
+      tr: (key: string) => key, saveActiveTabState: () => undefined, doCloseTab: (id: string) => closed.push(id),
+      buildSaveRequestMessage: (tab: Record<string, unknown>) => ({ type: 'saveRequest', body: tab.body }),
+      vscode: { postMessage: (message: Record<string, unknown>) => messages.push(message) },
+      showConfirmOverlay: (_message: string, _buttons: unknown, onAction: (action: string) => void) => { choose = onAction; },
+    });
+    vm.runInContext(extractScriptSegment(script, 'function showDirtyConfirm(tabId)', 'function closeTabs(ids)') + "\nshowDirtyConfirm('tab_1');", context);
+    choose('save');
+    assert.deepStrictEqual(messages.map((message) => message.body), ['draft body']);
+    assert.deepStrictEqual(closed, [], 'the tab stays open until the host confirms the save');
+    assert.strictEqual(context._pendingCloseAfterSave, 'tab_1');
+    choose('discard');
+    assert.deepStrictEqual(closed, ['tab_1']);
   });
 
   it('opens HTML preview automatically when meaningful static HTML exists', () => {
@@ -2221,7 +2245,7 @@ describe('RequestPanel Webview', () => {
     assert.match(script, /return '<span class="preflight-pill/);
     assert.match(script, /<span class="ghost-btn ripple-btn js-preflight-action"/);
     assert.doesNotMatch(script, /return '<button class="preflight-pill/);
-    assert.match(script, /function setupDirtyConfirmOverlay\(overlay\)/);
+    assert.match(script, /function setupDirtyConfirmOverlay\(overlay, initialAction\)/);
     assert.match(script, /aria-modal', 'true'/);
     assert.match(script, /e\.key === 'Escape'/);
     assert.match(script, /e\.key !== 'Tab'/);
@@ -2682,6 +2706,7 @@ describe('RequestPanel Webview', () => {
     const harness = `
       var currentEnvName = 'staging';
       var envEditorVariableCount = 2;
+      var insecureCertificatesAllowed = false;
       var envEditor = { classList: { contains: function() { return true; } } };
       var STRINGS = ${JSON.stringify({
         'webview.noEnvironment': 'No environment',
@@ -2787,6 +2812,14 @@ describe('RequestPanel Webview', () => {
     const case5 = renderStatusStrip({ tlsValidation: 'insecure', saveToHistory: true });
     assert.match(case5, /status-strip-seg is-warn[\s\S]*?⚠[\s\S]*?TLS insecure/);
     assert.match(case5, /data-priority="critical"/);
+
+    // 5b) 사용자 설정으로 검증을 끈 경우 Default 요청에도 경고하고 Strict 요청은 제외한다.
+    assert.doesNotMatch(renderStatusStrip({}), /TLS insecure/);
+    context.insecureCertificatesAllowed = true;
+    assert.match(renderStatusStrip({}), /TLS insecure/);
+    assert.match(renderStatusStrip({}), /tlsInsecureBySettingTooltip/);
+    assert.doesNotMatch(renderStatusStrip({ tlsValidation: 'strict' }), /TLS insecure/);
+    context.insecureCertificatesAllowed = false;
 
     // 6) Request usage is Used N (independent of env's 2 vars) and opens strip disclosure
     const case6 = renderStatusStrip({
@@ -2946,6 +2979,7 @@ describe('RequestPanel Webview', () => {
       function getAppliedDefaultHeaders(tab) { return tab && tab.__appliedDefaults ? tab.__appliedDefaults : []; }
       function hasExecutableScripts() { return false; }
       function normalizeTlsValidation() { return 'default'; }
+      function isTlsValidationOff() { return false; }
       function renderVariableUsage(tab) {
         var usage = collectVariableUsage(tab);
         if (!usage.length) return '<div class="var-usage hidden"></div>';
@@ -3013,7 +3047,7 @@ describe('RequestPanel Webview', () => {
   });
 
   it('keeps URL field and Params query mirror in sync without double-serializing', () => {
-    assert.match(script, /function syncParamsFromUrlInput\(mc\)/);
+    assert.match(script, /function syncParamsFromUrlInput\(mc, previousUrl\)/);
     assert.match(script, /function syncUrlFromParamsEditor\(mc\)/);
     assert.match(script, /function healParamsMirrorFromUrl\(mc\)/);
     assert.match(script, /function composeUrlWithParamsJs\(rawUrl, params\)/);

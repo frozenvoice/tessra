@@ -393,7 +393,7 @@ function updateRunnerStatus(msg) {
 function updateRunnerRow(msg) {
   if (!runnerOverlay) return;
   var list = runnerOverlay.querySelector('.js-runner-list');
-  var isPassed = !msg.error && msg.status < 400;
+  var isPassed = msg.requestFailed !== true && !msg.error;
   var cls = isPassed ? 'pass' : 'fail';
   var icon = isPassed ? '\\u2705' : '\\u274C';
   var statusStr = msg.error ? 'ERR' : (msg.status + '');

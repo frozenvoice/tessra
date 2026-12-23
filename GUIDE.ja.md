@@ -66,6 +66,7 @@ Body: {"env":"{{envName}}"}
 - ランナーはアクティブなリクエスト、進捗、passed / failed / skipped の要約を表示し、実行前に除外したリクエストは skipped に数えません。
 - Stop でアクティブなリクエスト、retry 待機、リクエスト間 delay をキャンセルできます。
 - ランナー要約から失敗したリクエストだけを再実行できます。
+- テストがあるリクエストはテスト結果で成否を判定し、テストがない場合は HTTP 400 以上を失敗とします。
 - 各リクエストの Save to history が有効なときだけ、ランナー結果が履歴に保存されます。
 - 履歴はグループ化、フィルタ、pin、`tessra.historyMaxItems` による保持（ピン留め項目は維持）をサポートします。
 
@@ -138,7 +139,7 @@ Body: {"env":"{{envName}}"}
 - hash/encode の入力は string/number/boolean/bigint/null/undefined。オブジェクトは `JSON.stringify(...)` を使います。
 - 例: `pm.environment.set("signature", pm.crypto.hmacSha256(pm.environment.get("payload") || "", pm.environment.get("secret") || ""));`
 - Scripts タブから例の挿入と Open Guide を使えます。
-- インポートしたスクリプトは、リクエストタブで信頼するまで無効です。
+- インポートしたスクリプトは、リクエストタブで信頼するまで無効です。スクリプトを有効にしても信頼していないリクエストを送信すると確認画面を表示し、既定の選択はキャンセルです。
 - スクリプトの変数変更は開始時の環境に適用され、同じキーの同時編集は保持して警告します。プロファイル変更で実行中の処理を取り消します。
 - スクリプトにホストのオブジェクトや関数を渡しません。VMはOSサンドボックスではないため、内容を理解して信頼するスクリプトだけを実行してください。
 - スクリプト timeout は `tessra.scriptTimeoutMs` で設定します。
@@ -160,7 +161,7 @@ Body: {"env":"{{envName}}"}
 
 ## Import / Export
 
-- cURL import と Copy as cURL
+- cURL import（`--json`、Bash の `$'…'` を含む）と Copy as cURL
 - OpenAPI import。`{userId}` のような path parameter は `{{userId}}` として取り込まれます。
 - Tessra collection import
 - Postman collection / environment の import・export

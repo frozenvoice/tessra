@@ -10,6 +10,7 @@ import {
 } from '../../models/types';
 import { ScriptableRequest } from '../../services/ScriptRunner';
 import { VariableService } from '../../services/VariableService';
+import { parseQueryString, QueryPair, replaceUrlQuery, splitUrlParts, UrlQueryParts } from '../../services/urlQuery';
 
 export type ResolvedRequestSettings = {
   timeout: number;
@@ -351,60 +352,9 @@ export function createHistoryRequestSnapshot(
   };
 }
 
-export type UrlQueryPair = { key: string; value: string };
-
-export type UrlParts = {
-  base: string;
-  query: string;
-  fragment: string;
-  pairs: UrlQueryPair[];
-};
-
-/** URL을 base / query / fragment로 분리한다. `{{var}}`가 포함된 URL도 허용한다. */
-export function splitUrlParts(rawUrl: string): UrlParts {
-  const raw = String(rawUrl ?? '');
-  let working = raw;
-  let fragment = '';
-  const hashIndex = working.indexOf('#');
-  if (hashIndex >= 0) {
-    fragment = working.slice(hashIndex);
-    working = working.slice(0, hashIndex);
-  }
-
-  let base = working;
-  let query = '';
-  const questionIndex = working.indexOf('?');
-  if (questionIndex >= 0) {
-    base = working.slice(0, questionIndex);
-    query = working.slice(questionIndex + 1);
-  }
-
-  return {
-    base,
-    query,
-    fragment,
-    pairs: parseQueryString(query),
-  };
-}
-
-/** application/x-www-form-urlencoded 스타일 쿼리 문자열을 순서 보존으로 파싱한다. */
-export function parseQueryString(query: string): UrlQueryPair[] {
-  if (!query) { return []; }
-  return query
-    .split('&')
-    .filter((part) => part.length > 0)
-    .map((part) => {
-      const eqIndex = part.indexOf('=');
-      if (eqIndex < 0) {
-        return { key: decodeQueryComponent(part), value: '' };
-      }
-      return {
-        key: decodeQueryComponent(part.slice(0, eqIndex)),
-        value: decodeQueryComponent(part.slice(eqIndex + 1)),
-      };
-    })
-    .filter((pair) => pair.key.length > 0);
-}
+export type UrlQueryPair = QueryPair;
+export type UrlParts = UrlQueryParts;
+export { parseQueryString, splitUrlParts };
 
 /**
  * Params 탭이 비어 있으면 URL 쿼리를 시드하고,
@@ -436,25 +386,12 @@ export function coalesceQueryParams(url: string, params: KeyValue[]): KeyValue[]
  * - Params에 keyed row가 있으면 URL 쿼리를 제거하고 enabled Params만 직렬화한다.
  * - Params가 비어 있으면 원본 URL(쿼리 포함)을 유지한다.
  * - 같은 키 중복은 dedupe하지 않는다.
+ * - 바뀌지 않은 쿼리 조각은 URL의 원문 표기를 유지한다.
  * - fragment는 보존한다.
  */
 export function buildUrl(baseUrl: string, params: KeyValue[]): string {
-  const parts = splitUrlParts(baseUrl);
   const structured = (params ?? []).filter((param) => !!param.key);
-  const active = structured.filter((param) => param.enabled !== false);
-
-  if (structured.length === 0) {
-    return baseUrl;
-  }
-
-  if (active.length === 0) {
-    return parts.base + parts.fragment;
-  }
-
-  const query = active
-    .map((param) => `${encodeQueryComponent(param.key)}=${encodeQueryComponent(param.value ?? '')}`)
-    .join('&');
-  return `${parts.base}?${query}${parts.fragment}`;
+  return structured.length === 0 ? baseUrl : replaceUrlQuery(baseUrl, structured);
 }
 
 /** enabled 여부와 관계없이 key가 있는 KV를 복제한다 (Params disable 의미 보존용). */
@@ -466,18 +403,6 @@ export function cloneAllKeyValues(items: KeyValue[]): KeyValue[] {
       value: item.value ?? '',
       enabled: item.enabled !== false,
     }));
-}
-
-function decodeQueryComponent(value: string): string {
-  try {
-    return decodeURIComponent(String(value ?? '').replace(/\+/g, ' '));
-  } catch {
-    return String(value ?? '').replace(/\+/g, ' ');
-  }
-}
-
-function encodeQueryComponent(value: string): string {
-  return encodeURIComponent(String(value ?? ''));
 }
 
 function collectUnresolvedFromKeyValues(target: Set<string>, items: KeyValue[]): void {

@@ -12,6 +12,15 @@ export interface PreparedRequestBody {
   resolvedBinaryFilePath: string;
 }
 
+// 요청 패널이 Body 타입을 고르면 자동으로 보여 주는 Content-Type과 같은 값이다.
+const DEFAULT_CONTENT_TYPES: Partial<Record<RequestBodyType, string>> = {
+  json: 'application/json',
+  xml: 'application/xml',
+  form: 'application/x-www-form-urlencoded',
+  raw: 'text/plain',
+  binary: 'application/octet-stream',
+};
+
 // 요청 바디를 실제 전송 가능한 형태로 준비
 export class RequestBodyService {
   static async prepare(options: {
@@ -26,7 +35,8 @@ export class RequestBodyService {
     this.throwIfAborted(options.signal);
     const headers = options.headers.map((header) => ({ ...header }));
     this.removeHeader(headers, 'content-length');
-    const body = VariableService.resolve(options.body ?? '', options.vars);
+    // none으로 바꿔도 편집기에는 텍스트가 남을 수 있다. 화면에 없는 본문은 보내지 않는다.
+    const body = options.bodyType === 'none' ? '' : VariableService.resolve(options.body ?? '', options.vars);
     const formData = (options.formData ?? [])
       .filter((field) => field.enabled !== false && field.key)
       .map((field) => ({
@@ -50,6 +60,16 @@ export class RequestBodyService {
           resolvedBinaryFilePath: binaryFilePath,
         };
     }
+  }
+
+  /**
+   * 저장된 요청에는 패널의 자동 Content-Type 행이 없다. 러너·cURL·코드 생성이 패널 전송과 같은 헤더를 쓰게 한다.
+   * 사용자가 작성한 Content-Type은 비활성 행도 의도로 보고 덮지 않는다. multipart는 boundary와 함께 따로 만든다.
+   */
+  static withDefaultContentType(headers: KeyValue[], bodyType: RequestBodyType | undefined): KeyValue[] {
+    const value = bodyType ? DEFAULT_CONTENT_TYPES[bodyType] : undefined;
+    if (!value || headers.some((header) => header.key?.trim().toLowerCase() === 'content-type')) { return headers; }
+    return [...headers, { key: 'Content-Type', value, enabled: true }];
   }
 
   private static async prepareBinaryBody(

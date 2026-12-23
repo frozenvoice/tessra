@@ -1,5 +1,6 @@
 import { Request, KeyValue, AuthConfig, HttpMethod, RequestBodyType } from '../models/types';
 import { buildUrl, coalesceQueryParams } from '../panels/requestPanel/requestUtils';
+import { encodeQueryComponent, parseQueryString, serializeQuery, splitUrlParts } from './urlQuery';
 
 export interface CurlParseResult {
   request: Request;
@@ -27,6 +28,7 @@ const KNOWN_LONG_FLAGS = new Set([
   '--data-raw',
   '--data-binary',
   '--data-urlencode',
+  '--json',
   '--form',
   '--form-string',
   '--get',
@@ -89,6 +91,7 @@ export class CurlService {
     const auth: AuthConfig = { type: 'none' };
     let methodExplicit = false;
     let getWithData = false;
+    let jsonShortcut = false;
     let bodyTypeHint: RequestBodyType | undefined;
     let binaryFilePath = '';
     let followRedirects = false;
@@ -134,13 +137,15 @@ export class CurlService {
         case '--data':
         case '--data-ascii':
         case '--data-raw':
-        case '--data-binary': {
+        case '--data-binary':
+        case '--json': {
           const value = readValue(tok);
           if (value === undefined) { break; }
-          if (tok === '--data-binary' && value.startsWith('@')) {
+          if (tok === '--json') { jsonShortcut = true; }
+          if ((tok === '--data-binary' || tok === '--json') && value.startsWith('@')) {
             const filePath = value.slice(1);
             if (!filePath) {
-              warnings.push('Empty --data-binary @file value cannot be imported.');
+              warnings.push(`Empty ${tok} @file value cannot be imported.`);
               break;
             }
             if (bodyParts.length > 0 || binaryFilePath) {
@@ -153,8 +158,14 @@ export class CurlService {
               warnings.push('Multiple cURL request bodies cannot be represented without loss; the binary file reference was replaced by inline data.');
               binaryFilePath = '';
             }
-            bodyParts.push(value);
+            if (tok === '--json' && bodyParts.length > 0) {
+              // curl은 --json 값을 앞선 데이터 뒤에 구분자 없이 이어 붙인다.
+              bodyParts[bodyParts.length - 1] += value;
+            } else {
+              bodyParts.push(value);
+            }
             if (tok === '--data-binary') { bodyTypeHint = 'raw'; }
+            if (tok === '--json') { bodyTypeHint = 'json'; }
           }
           if (!methodExplicit && !getWithData) { method = 'POST'; }
           break;
@@ -254,10 +265,15 @@ export class CurlService {
             } else {
               warnings.push(`Unsupported cURL flag ignored: ${tokens[index]}.`);
             }
-          } else {
+          } else if (tok) {
             url = tok;
           }
       }
+    }
+
+    if (jsonShortcut) {
+      CurlService.ensureHeader(headers, 'Content-Type', 'application/json');
+      CurlService.ensureHeader(headers, 'Accept', 'application/json');
     }
 
     if (cookies.length > 0) {
@@ -269,28 +285,25 @@ export class CurlService {
       }
     }
 
-    const params: KeyValue[] = [];
-    try {
-      const parsed = new URL(url);
-      parsed.searchParams.forEach((value, key) => {
-        params.push({ key, value, enabled: true });
-      });
-      if (params.length > 0) {
-        url = parsed.origin + parsed.pathname;
-      }
-    } catch {
-      if (!hasCurlPrefix && (!url || !/^(?:https?|wss?):\/\//i.test(url))) {
-        throw new Error('Input does not look like a cURL command or HTTP URL.');
-      }
-      if (!url) {
-        warnings.push('No URL was found in the cURL command.');
-      }
+    if (!hasCurlPrefix && !/^(?:https?|wss?):\/\//i.test(url) && !CurlService.isParsableUrl(url)) {
+      throw new Error('Input does not look like a cURL command or HTTP URL.');
     }
+    if (!url) {
+      warnings.push('No URL was found in the cURL command.');
+    }
+    url = CurlService.withDefaultScheme(url);
 
+    const urlParts = splitUrlParts(url);
+    let query = urlParts.query;
     if (getWithData) {
-      for (const part of [...bodyParts, ...dataUrlEncodeParts]) {
-        CurlService.appendDataParams(params, part, warnings);
+      const dataQueryParts = [
+        ...bodyParts,
+        ...dataUrlEncodeParts.map((part) => CurlService.encodeFormPart(part, warnings, encodeQueryComponent)),
+      ].filter((part) => part.length > 0);
+      if (bodyParts.some((part) => part.length === 0)) {
+        warnings.push('Empty data value was ignored for -G/--get.');
       }
+      query = [query, ...dataQueryParts].filter((part) => part.length > 0).join('&');
       bodyParts.length = 0;
       dataUrlEncodeParts.length = 0;
       if (formData.length > 0 || binaryFilePath) {
@@ -300,6 +313,15 @@ export class CurlService {
         bodyTypeHint = undefined;
       }
       if (!methodExplicit) { method = 'GET'; }
+    }
+
+    const params: KeyValue[] = parseQueryString(query).map((pair) => ({ ...pair, enabled: true }));
+    if (params.length > 0) {
+      // Params만으로 같은 쿼리를 보낼 수 있으면 URL에서 쿼리를 떼어 낸다.
+      // `?wsdl`, `a+b`처럼 원문 표기가 달라지는 쿼리는 전송 시 재사용하도록 URL에 남긴다.
+      const originalQuery = serializeQuery(params, query);
+      const keepQuery = originalQuery !== serializeQuery(params);
+      url = urlParts.base + (keepQuery ? `?${originalQuery}` : '') + urlParts.fragment;
     }
 
     let body = '';
@@ -347,7 +369,7 @@ export class CurlService {
     return {
       request: {
         id: '',
-        name: `${method} ${url}`,
+        name: `${method} ${urlParts.base}`,
         method,
         url,
         headers,
@@ -539,6 +561,7 @@ export class CurlService {
       case '--data-raw':
       case '--data-binary':
       case '--data-urlencode':
+      case '--json':
       case '-F':
       case '--form':
       case '--form-string':
@@ -560,6 +583,21 @@ export class CurlService {
 
   private static looksLikeUrl(value: string): boolean {
     return /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
+  }
+
+  private static isParsableUrl(value: string): boolean {
+    try {
+      new URL(value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** curl처럼 스킴 없는 주소에 http://를 붙인다. 변수로 시작하면 변수 값이 스킴을 가질 수 있어 그대로 둔다. */
+  private static withDefaultScheme(url: string): string {
+    if (!url || url.startsWith('{{') || url.startsWith('/') || CurlService.looksLikeUrl(url)) { return url; }
+    return `http://${url}`;
   }
 
   private static isExactKnownShortFlag(value: string): boolean {
@@ -614,29 +652,6 @@ export class CurlService {
     }
   }
 
-  private static appendDataParams(params: KeyValue[], raw: string, warnings: string[]): void {
-    if (!raw) {
-      warnings.push('Empty data value was ignored for -G/--get.');
-      return;
-    }
-    if (raw.includes('&')) {
-      for (const [key, value] of new URLSearchParams(raw)) {
-        params.push({ key, value, enabled: true });
-      }
-      return;
-    }
-    const index = raw.indexOf('=');
-    if (index >= 0) {
-      params.push({
-        key: raw.slice(0, index),
-        value: raw.slice(index + 1),
-        enabled: true,
-      });
-    } else {
-      params.push({ key: raw, value: '', enabled: true });
-    }
-  }
-
   private static parseFormField(
     raw: string,
     forceText: boolean,
@@ -680,16 +695,20 @@ export class CurlService {
     };
   }
 
-  private static encodeFormPart(raw: string, warnings: string[]): string {
+  private static encodeFormPart(
+    raw: string,
+    warnings: string[],
+    encode: (value: string) => string = encodeURIComponent
+  ): string {
     if (!raw) {
       warnings.push('Empty --data-urlencode value was ignored.');
       return '';
     }
     const index = raw.indexOf('=');
     if (index >= 0) {
-      return `${encodeURIComponent(raw.slice(0, index))}=${encodeURIComponent(raw.slice(index + 1))}`;
+      return `${encode(raw.slice(0, index))}=${encode(raw.slice(index + 1))}`;
     }
-    return encodeURIComponent(raw);
+    return encode(raw);
   }
 
   private static shouldUseFormString(value: string): boolean {
@@ -718,42 +737,154 @@ export class CurlService {
 
   private static normalizeCurl(raw: string): string {
     const trimmed = raw.trim();
-    const isCmd = /\^\s*\r?\n/.test(trimmed) || /\^"/.test(trimmed);
-    if (isCmd) {
-      return CurlService.normalizeCmd(trimmed);
+    switch (CurlService.detectShell(trimmed)) {
+      case 'cmd':
+        return CurlService.normalizeCmd(trimmed);
+      case 'powershell':
+        return CurlService.normalizePowerShell(trimmed);
+      default:
+        return CurlService.normalizeBash(trimmed);
     }
-    const isPowerShell = /`\s*\r?\n/.test(trimmed) || /`["'`]/.test(trimmed);
-    if (isPowerShell) {
-      return CurlService.normalizePowerShell(trimmed);
+  }
+
+  /**
+   * 작은따옴표 밖의 이스케이프 문자로 셸을 구분한다.
+   * 작은따옴표 안의 백틱·^는 본문 데이터이므로 셸 판별에 쓰지 않는다.
+   */
+  private static detectShell(raw: string): 'bash' | 'cmd' | 'powershell' {
+    let powershell = false;
+    let inDouble = false;
+    let index = 0;
+    while (index < raw.length) {
+      const ch = raw[index];
+      if (ch === '^' && /^\^(?:"|\s*\r?\n)/.test(raw.slice(index))) { return 'cmd'; }
+      if (ch === '`' && /^`(?:["'`]|\s*\r?\n)/.test(raw.slice(index))) {
+        powershell = true;
+        index += 2;
+        continue;
+      }
+      if (ch === '\\' && /["'\\]/.test(raw[index + 1] ?? '')) {
+        index += 2;
+        continue;
+      }
+      if (ch === '"') {
+        inDouble = !inDouble;
+      } else if (!inDouble && ch === '$' && raw[index + 1] === "'") {
+        index = CurlService.decodeAnsiCQuote(raw, index + 2).end;
+        continue;
+      } else if (!inDouble && ch === "'") {
+        const close = raw.indexOf("'", index + 1);
+        if (close < 0) { break; }
+        index = close;
+      }
+      index++;
     }
-    return CurlService.normalizeBash(trimmed);
+    return powershell ? 'powershell' : 'bash';
   }
 
   private static normalizeBash(raw: string): string {
     let out = '';
-    let inSingle = false;
+    let inDouble = false;
     let index = 0;
     while (index < raw.length) {
       const ch = raw[index];
-      if (ch === "'" && (index === 0 || inSingle || raw[index - 1] !== '\\')) {
-        inSingle = !inSingle;
-        out += ch;
-        index++;
+      if (!inDouble && ch === "'") {
+        const close = raw.indexOf("'", index + 1);
+        const end = close < 0 ? raw.length : close + 1;
+        out += raw.slice(index, end);
+        index = end;
         continue;
       }
-      if (!inSingle && ch === '\\') {
-        const rest = raw.slice(index);
-        const match = rest.match(/^\\[ \t]*\r?\n[ \t]*/);
-        if (match) {
+      if (!inDouble && ch === '$' && raw[index + 1] === "'") {
+        const decoded = CurlService.decodeAnsiCQuote(raw, index + 2);
+        out += "'" + CurlService.shellEscape(decoded.value) + (decoded.closed ? "'" : '');
+        index = decoded.end;
+        continue;
+      }
+      if (ch === '\\') {
+        const continuation = raw.slice(index).match(/^\\[ \t]*\r?\n[ \t]*/);
+        if (continuation) {
           out += ' ';
-          index += match[0].length;
+          index += continuation[0].length;
           continue;
         }
+        out += raw.slice(index, index + 2);
+        index += 2;
+        continue;
       }
+      if (ch === '"') { inDouble = !inDouble; }
       out += ch;
       index++;
     }
     return out;
+  }
+
+  /** bash의 $'…' 내용을 디코딩한다. start는 여는 따옴표 다음 위치, end는 닫는 따옴표 다음 위치다. */
+  private static decodeAnsiCQuote(raw: string, start: number): { value: string; end: number; closed: boolean } {
+    const simple: Record<string, string> = {
+      a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v',
+      '\\': '\\', "'": "'", '"': '"', '?': '?',
+    };
+    const escapePattern = /\\(?:x\{([0-9A-Fa-f]+)\}|x([0-9A-Fa-f]{1,2})|([0-7]{1,3})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|c([\s\S])|([\s\S]))/y;
+    let value = '';
+    let bytes: number[] = [];
+    let terminated = false;
+    // \xHH와 8진수는 문자 번호가 아니라 바이트이므로 연속된 바이트를 모아 UTF-8로 해석한다.
+    const flushBytes = () => {
+      if (bytes.length > 0) {
+        value += Buffer.from(bytes).toString('utf8');
+        bytes = [];
+      }
+    };
+    const appendText = (text: string) => {
+      flushBytes();
+      if (!terminated) { value += text; }
+    };
+    const appendCode = (code: number, isByte: boolean) => {
+      // 셸 인자는 NUL을 담을 수 없어 bash도 이 따옴표의 나머지를 버린다.
+      if (code === 0) {
+        flushBytes();
+        terminated = true;
+      } else if (terminated) {
+        return;
+      } else if (isByte) {
+        bytes.push(code);
+      } else {
+        appendText(code > 0xffff ? String.fromCodePoint(code) : String.fromCharCode(code));
+      }
+    };
+
+    let index = start;
+    while (index < raw.length) {
+      if (raw[index] === "'") {
+        flushBytes();
+        return { value, end: index + 1, closed: true };
+      }
+      escapePattern.lastIndex = index;
+      const match = raw[index] === '\\' ? escapePattern.exec(raw) : null;
+      if (!match) {
+        appendText(raw[index]);
+        index++;
+        continue;
+      }
+      const [text, hexBraced, hex, octal, unicode4, unicode8, control, other] = match;
+      const unicode = unicode4 ?? unicode8;
+      const byteHex = hexBraced ?? hex;
+      if (byteHex !== undefined) {
+        appendCode(parseInt(byteHex, 16) & 0xff, true);
+      } else if (octal !== undefined) {
+        appendCode(parseInt(octal, 8) & 0xff, true);
+      } else if (unicode !== undefined && parseInt(unicode, 16) <= 0x10ffff) {
+        appendCode(parseInt(unicode, 16), false);
+      } else if (control !== undefined) {
+        appendCode(control.charCodeAt(0) & 0x1f, true);
+      } else {
+        appendText(simple[other] ?? text);
+      }
+      index += text.length;
+    }
+    flushBytes();
+    return { value, end: raw.length, closed: false };
   }
 
   private static normalizePowerShell(raw: string): string {
@@ -870,6 +1001,8 @@ export class CurlService {
     const tokens: string[] = [];
     const warnings: string[] = [];
     let current = '';
+    // 빈 따옴표('')도 하나의 인자다. 버리면 다음 URL이 옵션 값으로 소비된다.
+    let started = false;
     let inSingle = false;
     let inDouble = false;
     let escape = false;
@@ -881,24 +1014,29 @@ export class CurlService {
         continue;
       }
       if (char === '\\' && !inSingle) {
+        started = true;
         escape = true;
         continue;
       }
       if (char === "'" && !inDouble) {
+        started = true;
         inSingle = !inSingle;
         continue;
       }
       if (char === '"' && !inSingle) {
+        started = true;
         inDouble = !inDouble;
         continue;
       }
       if ((char === ' ' || char === '\t' || char === '\r' || char === '\n') && !inSingle && !inDouble) {
-        if (current) {
+        if (started) {
           tokens.push(current);
           current = '';
+          started = false;
         }
         continue;
       }
+      started = true;
       current += char;
     }
 
@@ -908,7 +1046,7 @@ export class CurlService {
     if (inSingle || inDouble) {
       throw new Error('Malformed cURL command: unmatched quote.');
     }
-    if (current) { tokens.push(current); }
+    if (started) { tokens.push(current); }
     return { tokens, warnings };
   }
 }

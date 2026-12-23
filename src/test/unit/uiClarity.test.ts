@@ -1,5 +1,6 @@
 import * as assert from 'assert';
 import * as vm from 'vm';
+import { isJsonNumber } from '../../webview/client/responseFormatting';
 import Module = require('module');
 import { getRequestPanelResponseClientScript } from '../../panels/requestPanel/requestPanelResponseClientScript';
 import type { HistoryEntry, Request } from '../../models/types';
@@ -71,6 +72,7 @@ describe('UI clarity behavior', () => {
       tr: (key: string) => key,
       tf: (key: string, args: { path: string }) => key + args.path,
       tfCount: (_key: string, count: number) => String(count),
+      TessraClientRuntime: { isJsonNumber },
     });
     vm.runInContext(fragment, context);
     const value = { name: '<script>', count: 2, nested: { ok: true } };

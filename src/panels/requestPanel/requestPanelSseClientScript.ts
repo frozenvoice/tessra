@@ -158,7 +158,7 @@ function handleSseUpdateMessage(msg) {
   if (tab.sseView.summary.state !== 'receiving' && msg.update.phase !== 'started') return;
   applySseViewUpdate(tab.sseView, msg.update);
   if (activeTabId !== tab.id) return;
-  if (msg.update.phase === 'started' || !mainContent.querySelector('[data-testid="sse-response"]')) renderContent();
+  if (msg.update.phase === 'started' || !mainContent.querySelector('[data-testid="sse-response"]')) renderRequestActivity();
   else syncSseResponseView(tab);
 }
 

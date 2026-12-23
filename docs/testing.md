@@ -46,7 +46,7 @@ Select regressions for UI/Webview, state persistence/restore, and process/execut
 | Changed behavior | Focused coverage to select |
 | --- | --- |
 | Request layout, path resolution, Body scroll | `npm run test:e2e:ui-regressions`, plus relevant unit contracts |
-| Keyboard access, draft save/restore, profile isolation | Relevant panel/storage unit tests and `npm run test:e2e -- e2e/specs/21-accessibility-and-draft.spec.ts e2e/specs/23-execution-context.spec.ts` |
+| Keyboard access, draft save/restore, profile isolation | Relevant panel/storage unit tests and `npm run test:e2e -- e2e/specs/21-accessibility-and-draft.spec.ts e2e/specs/23-execution-context.spec.ts e2e/specs/34-editing-continuity.spec.ts` |
 | History persistence and sidebar updates | History/storage/provider unit tests and `npm run test:e2e -- e2e/specs/25-history-sync.spec.ts` |
 | Execution, cancellation, deadlines, process lifecycle | Relevant execution/transport/fixture tests and affected real VS Code paths, such as `npm run test:e2e -- e2e/specs/23-execution-context.spec.ts e2e/specs/27-network-deadline.spec.ts` |
 | Collection Runner | Runner unit tests and `npm run test:e2e:runner` (or the affected individual Runner spec) |

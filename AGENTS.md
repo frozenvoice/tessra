@@ -22,7 +22,7 @@ VS Code 안에서 동작하는 offline-first HTTP/WebSocket API 클라이언트�
 
 ## 저장·실행 계약
 
-- 저장 루트는 `context.globalStorageUri`다. 기본 프로필은 루트, 사용자 프로필은 `profiles/` 아래 인코딩된 디렉터리로 분리한다. 프로필 경로는 `StorageService`의 경로 처리를 따른다.
+- 저장 루트는 `context.globalStorageUri`다. 기본 프로필은 루트, 사용자 프로필은 `profiles/` 아래 인코딩된 디렉터리로 분리한다. 프로필 경로는 `StorageService`의 경로 처리를 따른다. 같은 프로필을 쓰는 다른 창의 탭을 구분하는 내용 해시만 `workspaceState`(`tessra.tabOwnership.*`)에 둔다.
 - Arc Client 저장소(`arc.arc-client`, `arc-client`) 마이그레이션은 대상 루트에 `collections.json`, `environments.json`, `history.json` 중 하나라도 있으면 건너뛴다. 복사 시 기존 대상 파일을 덮어쓰거나 symbolic link를 따라가지 않는다.
 - 저장 JSON은 파싱·구조를 검증한다. 실패 시 원본을 보존하고 `.corrupt-*` 백업을 시도하며 경고한다. 메모리 기본값으로 원본을 덮어쓰지 않고 해당 파일 저장과 불완전한 workspace backup export/import를 차단한다. 손상 history 기록은 건너뛰되 HTTP 응답은 유지한다. 원본 복구/별도 보관 후 재로드·정상 읽기로 보호를 해제한다.
 - Workspace backup 복원은 활성 프로필 교체이며 merge가 아니다. 교체 전에 사전 백업을 저장한다. 현재 백업 범위는 collections, environments, active environment, default headers, workspace variables이며 history와 tab state는 제외한다.

@@ -9,6 +9,7 @@ let envEditorVariableCount = 0;
 let envEditorRowCount = 0;
 let envSaveTimer = null;
 let envAutoSavedTimer = null;
+let refreshingEnvironmentRows = false;
 let envEditorScope = 'environment';
 let envEditorScopeToken = null;
 let pendingSecretReveal = null;
@@ -85,8 +86,16 @@ function createEnvironmentVariableRow(variable) {
 
 function renderEnvironmentVariableRows(variables) {
   clearSecretReveals();
-  envVarRows.replaceChildren();
-  (variables || []).forEach(function(variable) { envVarRows.appendChild(createEnvironmentVariableRow(variable)); });
+  withEnvironmentRowRefresh(function() {
+    envVarRows.replaceChildren();
+    (variables || []).forEach(function(variable) { envVarRows.appendChild(createEnvironmentVariableRow(variable)); });
+  });
+}
+
+// 포커스가 있는 행을 제거하면 focusout이 즉시 발생한다. 교체 도중의 불완전한 목록을 저장하지 않는다.
+function withEnvironmentRowRefresh(refresh) {
+  refreshingEnvironmentRows = true;
+  try { refresh(); } finally { refreshingEnvironmentRows = false; }
 }
 
 function receiveSecretVariableReveal(msg) {
@@ -168,12 +177,43 @@ function hideEnvironmentEditor() {
   refreshEnvironmentEditorLayout();
 }
 
+// 저장 결과가 되돌아온 갱신이면 바뀐 행만 교체한다. 전체를 다시 그리면 다음 칸에 입력하던 값과 포커스가 사라진다.
+function reconcileEnvironmentVariableRows(variables, hasPendingEdits) {
+  var rows = Array.from(envVarRows.querySelectorAll('.env-variable-row'));
+  var secretId = function(reference) { return reference ? reference.id : ''; };
+  var next = variables.map(function(variable) {
+    var row = rows.find(function(item) { return item.dataset.variableId === variable.id; });
+    var metadata = row?._variableMetadata || {};
+    var isProtected = !!(variable.secretRef || variable.secretPendingRef);
+    var sameSecret = !!row && secretId(metadata.secretRef) === secretId(variable.secretRef) &&
+      secretId(metadata.secretPendingRef) === secretId(variable.secretPendingRef) &&
+      (!isProtected || row._secretState === (variable.secretPendingRef ? 'pending' : (variable.secretState || 'missing')));
+    var sameValues = !!row && row.querySelector('.js-env-key').value === (variable.key || '') &&
+      (isProtected || row.querySelector('.js-env-value').value === (variable.value || '')) &&
+      (row.querySelector('input[type="checkbox"]').checked === (variable.enabled !== false));
+    return sameSecret && (sameValues || hasPendingEdits) ? row : createEnvironmentVariableRow(variable);
+  });
+  rows.forEach(function(row) {
+    if (next.indexOf(row) >= 0) return;
+    var replaced = variables.some(function(variable) { return variable.id === row.dataset.variableId; });
+    // 아직 키를 입력하지 않은 새 행은 저장되지 않으므로 host 목록에 없어도 유지한다.
+    var isDraft = row.dataset.protected !== '1' && (hasPendingEdits || !row.querySelector('.js-env-key').value);
+    if (!replaced && isDraft) next.push(row);
+    else row.remove();
+  });
+  next.forEach(function(row, index) {
+    if (envVarRows.children[index] !== row) envVarRows.insertBefore(row, envVarRows.children[index] || null);
+  });
+}
+
 function setEnvironmentEditorData(envId, envName, variables, scopeToken, scope) {
-  flushPendingEnvironmentSave();
-  clearSecretReveals();
   var nextScope = scope === 'workspace' ? 'workspace' : 'environment';
   // 저장 직후 같은 대상의 갱신이면 방금 켠 Auto-saved 표시를 지우지 않는다.
   var sameEditorTarget = envEditorScope === nextScope && editingEnvId === (envId || null);
+  // 같은 대상이면 입력 중인 내용은 예약된 저장이 새 권한 토큰으로 보낸다.
+  var hasPendingEdits = sameEditorTarget && !!envSaveTimer;
+  if (!sameEditorTarget) flushPendingEnvironmentSave();
+  clearSecretReveals();
   envEditorScope = nextScope;
   envEditorScopeToken = scopeToken || null;
   editingEnvId = envId || null;
@@ -181,10 +221,13 @@ function setEnvironmentEditorData(envId, envName, variables, scopeToken, scope) 
   var items = Array.isArray(variables) ? variables : [];
   envEditorRowCount = canEditEnvironmentVariables() ? items.length : 0;
   if (envEditorScope === 'environment') envEditorVariableCount = envEditorRowCount;
-  renderEnvironmentVariableRows(canEditEnvironmentVariables() ? items : []);
+  if (sameEditorTarget && canEditEnvironmentVariables()) {
+    withEnvironmentRowRefresh(function() { reconcileEnvironmentVariableRows(items, hasPendingEdits); });
+  }
+  else renderEnvironmentVariableRows(canEditEnvironmentVariables() ? items : []);
   var workspaceNote = document.getElementById('workspaceVariablesNote');
   if (workspaceNote) workspaceNote.classList.toggle('hidden', envEditorScope !== 'workspace');
-  envDirtyDot?.classList.remove('show');
+  if (!hasPendingEdits) envDirtyDot?.classList.remove('show');
   if (!sameEditorTarget) {
     clearTimeout(envAutoSavedTimer);
     envAutoSaved?.classList.remove('show');
@@ -343,7 +386,7 @@ document.getElementById('openWorkspaceVariablesBtn')?.addEventListener('click', 
 window.addEventListener('beforeunload', clearSecretReveals);
 window.addEventListener('pagehide', clearSecretReveals);
 envVarRows.addEventListener('focusout', () => {
-  if (!canEditEnvironmentVariables()) return;
+  if (refreshingEnvironmentRows || !canEditEnvironmentVariables()) return;
   clearTimeout(envSaveTimer);
   envAutoSave();
 });

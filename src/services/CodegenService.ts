@@ -17,6 +17,11 @@ export interface CodegenRequest {
 
 // cURL 외 코드 생성기
 export class CodegenService {
+  // java.net.http.HttpClient가 직접 관리하며 setHeader()로 지정하면 예외가 나는 헤더다.
+  private static readonly JAVA_HTTP_CLIENT_RESTRICTED_HEADERS = new Set([
+    'connection', 'content-length', 'expect', 'host', 'upgrade',
+  ]);
+
   static generate(target: CodegenTarget, request: CodegenRequest): string {
     switch (target) {
       case 'fetch':
@@ -160,6 +165,11 @@ export class CodegenService {
     const filteredHeaders = prepared.bodyType === 'formdata'
       ? this.stripAutoMultipartHeaders(prepared.headers)
       : prepared.headers;
+    // HttpURLConnection은 PATCH를 거부하고, 본문이 있는 GET을 POST로 바꿔 보낸다.
+    const method = prepared.method.toUpperCase();
+    if (method === 'PATCH' || (method === 'GET' && prepared.bodyType !== 'none')) {
+      return this.generateJavaHttpClient(prepared, filteredHeaders);
+    }
     const headerLines = filteredHeaders
       .map((header) => `        connection.setRequestProperty(${JSON.stringify(header.key)}, ${JSON.stringify(header.value)});`)
       .join('\n');
@@ -202,6 +212,103 @@ export class CodegenService {
       .join('\n');
   }
 
+  /** 표준 라이브러리만으로 PATCH와 본문이 있는 GET을 보낼 수 있는 Java 11+ HttpClient 코드를 만든다. */
+  private static generateJavaHttpClient(
+    prepared: ReturnType<typeof CodegenService.prepareRequest>,
+    headers: KeyValue[]
+  ): string {
+    const isRestricted = (header: KeyValue) => this.JAVA_HTTP_CLIENT_RESTRICTED_HEADERS.has(header.key.toLowerCase());
+    const skipped = headers.filter(isRestricted).map((header) => header.key);
+    const isFormData = prepared.bodyType === 'formdata';
+    const readsFiles = prepared.bodyType === 'binary' || (isFormData && prepared.formData.some((field) => field.type === 'file'));
+
+    const setup: string[] = [];
+    let publisher = 'HttpRequest.BodyPublishers.noBody()';
+    if (isFormData) {
+      setup.push(
+        `        String boundary = "----TessraClientBoundary";`,
+        `        ByteArrayOutputStream os = new ByteArrayOutputStream();`,
+        ...this.generateJavaMultipartLines(prepared.formData, '        ')
+      );
+      publisher = 'HttpRequest.BodyPublishers.ofByteArray(os.toByteArray())';
+    } else if (prepared.bodyType === 'binary') {
+      publisher = `HttpRequest.BodyPublishers.ofFile(Path.of(${JSON.stringify(prepared.binaryFilePath)}))`;
+    } else if (prepared.bodyType !== 'none') {
+      publisher = `HttpRequest.BodyPublishers.ofString(${JSON.stringify(prepared.body)}, StandardCharsets.UTF_8)`;
+    }
+
+    return [
+      ...(isFormData ? [`import java.io.ByteArrayOutputStream;`] : []),
+      `import java.net.URI;`,
+      `import java.net.http.HttpClient;`,
+      `import java.net.http.HttpRequest;`,
+      `import java.net.http.HttpResponse;`,
+      `import java.nio.charset.StandardCharsets;`,
+      ...(isFormData && readsFiles ? [`import java.nio.file.Files;`] : []),
+      ...(readsFiles ? [`import java.nio.file.Path;`] : []),
+      ``,
+      `// Requires Java 11+: HttpURLConnection cannot send ${prepared.method.toUpperCase() === 'PATCH' ? 'PATCH' : 'GET with a body'}.`,
+      `public class TessraClientExample {`,
+      `    public static void main(String[] args) throws Exception {`,
+      ...setup,
+      `        HttpClient client = HttpClient.newBuilder()`,
+      `            .version(HttpClient.Version.HTTP_1_1)`,
+      `            .followRedirects(HttpClient.Redirect.NORMAL)`,
+      `            .build();`,
+      ...(skipped.length > 0 ? [`        // Managed by HttpClient, not set here: ${skipped.join(', ')}`] : []),
+      `        HttpRequest request = HttpRequest.newBuilder(URI.create(${JSON.stringify(this.toJavaUri(prepared.url))}))`,
+      `            .method(${JSON.stringify(prepared.method)}, ${publisher})`,
+      ...headers
+        .filter((header) => !isRestricted(header))
+        .map((header) => `            .setHeader(${JSON.stringify(header.key)}, ${JSON.stringify(header.value)})`),
+      ...(isFormData ? [`            .setHeader("Content-Type", "multipart/form-data; boundary=" + boundary)`] : []),
+      `            .build();`,
+      `        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));`,
+      `        System.out.println(response.statusCode());`,
+      `        System.out.println(response.body());`,
+      `    }`,
+      `}`,
+    ].join('\n');
+  }
+
+  /** URI.create()가 거부하는 문자만 퍼센트 인코딩한다. 올바른 %XX와 authority는 유지한다. */
+  private static toJavaUri(url: string): string {
+    const [withoutFragment] = url.split('#');
+    const match = /^([a-z][a-z0-9+.-]*:\/\/[^/?]*)([\s\S]*)$/i.exec(withoutFragment);
+    if (!match) { return withoutFragment; }
+    const rest = match[2]
+      .replace(/%(?![0-9A-Fa-f]{2})/g, '%25')
+      .replace(/[^A-Za-z0-9\-._~:/?@!$&'()*+,;=%]/gu, (char) => /[\uD800-\uDFFF]/.test(char) && char.length === 1
+        ? '%EF%BF%BD'
+        : encodeURIComponent(char));
+    return match[1] + rest;
+  }
+
+  /** multipart 본문을 `os`에 쓰는 문장을 만든다. 파일 이름 변수는 필드마다 다른 이름을 쓴다. */
+  private static generateJavaMultipartLines(formData: FormDataField[], indent: string): string[] {
+    const lines: string[] = [];
+    formData.forEach((field, index) => {
+      this.validateMultipartHeaderToken('field name', field.key);
+      const escapedKey = this.escapeMultipartQuotedParam(field.key);
+      if (field.type === 'file') {
+        this.validateMultipartHeaderToken('filename', path.basename(field.value));
+        const fileName = `fileName${index}`;
+        lines.push(
+          `${indent}String ${fileName} = Path.of(${JSON.stringify(field.value)}).getFileName().toString().replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");`,
+          `${indent}os.write(("--" + boundary + "\\r\\nContent-Disposition: form-data; name=\\"" + ${JSON.stringify(escapedKey)} + "\\"; filename=\\"" + ${fileName} + "\\"\\r\\n\\r\\n").getBytes(StandardCharsets.UTF_8));`,
+          `${indent}os.write(Files.readAllBytes(Path.of(${JSON.stringify(field.value)})));`,
+          `${indent}os.write("\\r\\n".getBytes(StandardCharsets.UTF_8));`
+        );
+      } else {
+        lines.push(
+          `${indent}os.write(("--" + boundary + "\\r\\nContent-Disposition: form-data; name=\\"" + ${JSON.stringify(escapedKey)} + "\\"\\r\\n\\r\\n" + ${JSON.stringify(field.value)} + "\\r\\n").getBytes(StandardCharsets.UTF_8));`
+        );
+      }
+    });
+    lines.push(`${indent}os.write(("--" + boundary + "--\\r\\n").getBytes(StandardCharsets.UTF_8));`);
+    return lines;
+  }
+
   private static generateJavaBodyWriter(request: ReturnType<typeof CodegenService.prepareRequest>): string {
     if (request.bodyType === 'none') {
       return '';
@@ -217,34 +324,13 @@ export class CodegenService {
     }
 
     if (request.bodyType === 'formdata') {
-      const boundary = '----TessraClientBoundary';
-      const lines: string[] = [
-        `        String boundary = ${JSON.stringify(boundary)};`,
+      return [
+        `        String boundary = "----TessraClientBoundary";`,
         `        connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);`,
         `        try (OutputStream os = connection.getOutputStream()) {`,
-      ];
-      for (const field of request.formData) {
-        this.validateMultipartHeaderToken('field name', field.key);
-        const escapedKey = this.escapeMultipartQuotedParam(field.key);
-        if (field.type === 'file') {
-          this.validateMultipartHeaderToken('filename', path.basename(field.value));
-          lines.push(
-            `            String fileName = Path.of(${JSON.stringify(field.value)}).getFileName().toString().replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");`
-          );
-          lines.push(
-            `            os.write(("--" + boundary + "\\r\\nContent-Disposition: form-data; name=\\"" + ${JSON.stringify(escapedKey)} + "\\"; filename=\\"" + fileName + "\\"\\r\\n\\r\\n").getBytes(StandardCharsets.UTF_8));`
-          );
-          lines.push(`            os.write(Files.readAllBytes(Path.of(${JSON.stringify(field.value)})));`);
-          lines.push(`            os.write("\\r\\n".getBytes(StandardCharsets.UTF_8));`);
-        } else {
-          lines.push(
-            `            os.write(("--" + boundary + "\\r\\nContent-Disposition: form-data; name=\\"" + ${JSON.stringify(escapedKey)} + "\\"\\r\\n\\r\\n" + ${JSON.stringify(field.value)} + "\\r\\n").getBytes(StandardCharsets.UTF_8));`
-          );
-        }
-      }
-      lines.push(`            os.write(("--" + boundary + "--\\r\\n").getBytes(StandardCharsets.UTF_8));`);
-      lines.push(`        }`);
-      return lines.join('\n');
+        ...this.generateJavaMultipartLines(request.formData, '            '),
+        `        }`,
+      ].join('\n');
     }
 
     return [
@@ -566,7 +652,8 @@ export class CodegenService {
   private static psString(value: string): string {
     const escaped = String(value)
       .replace(/`/g, '``')
-      .replace(/"/g, '`"')
+      // PowerShell은 “ ” „도 큰따옴표로 해석하므로 함께 이스케이프한다. ‘ ’ ‚ ‛는 큰따옴표 문자열 안에서 일반 문자다.
+      .replace(/["\u201C\u201D\u201E]/g, '`$&')
       .replace(/\$/g, '`$$')
       .replace(/\r/g, '`r')
       .replace(/\n/g, '`n')

@@ -7,12 +7,14 @@ function disconnectWebSocketIfOpen(tab) {
   }
 }
 
+var WEBSOCKET_LOG_LIMIT = 200;
+
 function appendWebSocketMessage(tab, item) {
   if (!tab) return;
   tab.websocketMessages = tab.websocketMessages || [];
   tab.websocketMessages.push(Object.assign({ timestamp: Date.now() }, item));
-  if (tab.websocketMessages.length > 200) {
-    tab.websocketMessages = tab.websocketMessages.slice(tab.websocketMessages.length - 200);
+  if (tab.websocketMessages.length > WEBSOCKET_LOG_LIMIT) {
+    tab.websocketMessages = tab.websocketMessages.slice(tab.websocketMessages.length - WEBSOCKET_LOG_LIMIT);
   }
 }
 
@@ -95,7 +97,7 @@ function websocketConnect(tab) {
   tab.responseTab = 'resBody';
   tab.lastEvent = 'websocket';
   renderTabBar();
-  renderContent();
+  renderRequestActivity();
   vscode.postMessage({
     type: 'websocketConnect',
     tabId: tab.id,
@@ -138,6 +140,32 @@ function websocketSend(tab) {
   });
 }
 
+function renderWebSocketMessage(item) {
+  var messageType = item.messageType || 'text';
+  var direction = messageType === 'system' ? 'SYS' : (item.direction === 'out' ? 'OUT' : 'IN');
+  var directionClass = messageType === 'system' ? 'system' : (item.direction === 'out' ? 'out' : 'in');
+  var payload = messageType === 'binary'
+    ? tf('webview.websocketBinaryMessage', { size: String(item.size || 0) }) + '\\n' + (item.data || '')
+    : (item.data || '');
+  var sizeLabel = typeof item.size === 'number' ? ' · ' + formatSize(item.size) : '';
+  return '<div class="ws-message ' + directionClass + '">' +
+    '<div class="ws-message-meta">' +
+      '<span class="ws-direction">' + escapeHtml(direction) + '</span>' +
+      '<span class="ws-time">' + escapeHtml(formatLocalTime(item.timestamp || Date.now()) + sizeLabel) + '</span>' +
+    '</div>' +
+    '<div class="ws-payload">' + escapeHtml(payload) + '</div>' +
+  '</div>';
+}
+
+// 메시지마다 로그 전체를 다시 그리지 않고 끝에 붙인다. 맨 아래를 보고 있을 때만 새 메시지를 따라간다.
+function appendWebSocketLogNode(resArea, log, item) {
+  var followLog = isScrolledToEnd(resArea);
+  log.querySelector('.ws-empty')?.remove();
+  log.insertAdjacentHTML('beforeend', renderWebSocketMessage(item));
+  while (log.childElementCount > WEBSOCKET_LOG_LIMIT) log.firstElementChild.remove();
+  if (followLog) resArea.scrollTop = resArea.scrollHeight;
+}
+
 function renderWebSocketResponse(tab) {
   var status = tab.websocketStatus || 'closed';
   var messages = tab.websocketMessages || [];
@@ -147,22 +175,7 @@ function renderWebSocketResponse(tab) {
     : '';
   var messagesHtml = messages.length === 0
     ? '<div class="ws-empty">' + escapeHtml(tr('webview.websocketNoMessages')) + '</div>'
-    : messages.map(function(item) {
-        var messageType = item.messageType || 'text';
-        var direction = messageType === 'system' ? 'SYS' : (item.direction === 'out' ? 'OUT' : 'IN');
-        var directionClass = messageType === 'system' ? 'system' : (item.direction === 'out' ? 'out' : 'in');
-        var payload = messageType === 'binary'
-          ? tf('webview.websocketBinaryMessage', { size: String(item.size || 0) }) + '\\n' + (item.data || '')
-          : (item.data || '');
-        var sizeLabel = typeof item.size === 'number' ? ' · ' + formatSize(item.size) : '';
-        return '<div class="ws-message ' + directionClass + '">' +
-          '<div class="ws-message-meta">' +
-            '<span class="ws-direction">' + escapeHtml(direction) + '</span>' +
-            '<span class="ws-time">' + escapeHtml(formatLocalTime(item.timestamp || Date.now()) + sizeLabel) + '</span>' +
-          '</div>' +
-          '<div class="ws-payload">' + escapeHtml(payload) + '</div>' +
-        '</div>';
-      }).join('');
+    : messages.map(renderWebSocketMessage).join('');
   return '<div class="ws-console">' +
     '<div class="ws-summary ws-status-' + escapeAttr(status) + '">' +
       '<div class="ws-summary-main">' +
@@ -201,7 +214,7 @@ function handleWebSocketStatusMessage(msg) {
     }
     if (activeTabId === msg.tabId) {
       renderTabBar();
-      renderContent();
+      renderRequestActivity();
     } else {
       renderTabBar();
     }
@@ -214,6 +227,7 @@ function handleWebSocketMessageEvent(msg) {
     if (!tab) return;
     tab.requestType = 'websocket';
     tab.lastEvent = 'websocket';
+    var statusChanged = tab.websocketStatus !== 'open' && tab.websocketStatus !== 'error';
     if (tab.websocketStatus !== 'error') {
       tab.websocketStatus = 'open';
       tab.error = null;
@@ -226,7 +240,10 @@ function handleWebSocketMessageEvent(msg) {
       timestamp: msg.timestamp || Date.now()
     });
     if (activeTabId === msg.tabId) {
-      renderContent();
+      var resArea = mainContent.querySelector('.res-area');
+      var log = resArea?.querySelector('.ws-log');
+      if (statusChanged || !log) renderRequestActivity();
+      else appendWebSocketLogNode(resArea, log, tab.websocketMessages[tab.websocketMessages.length - 1]);
     } else {
       renderTabBar();
     }

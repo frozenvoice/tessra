@@ -10,6 +10,8 @@ export interface RequestPanelHtmlInput {
   nonce: string;
   sessionId?: string;
   profileName?: string;
+  /** 사용자 설정으로 인증서 검증이 꺼진 상태인지 여부. 상태 스트립 경고에 쓴다. */
+  allowInsecureCertificates?: boolean;
 }
 
 /**
@@ -51,6 +53,7 @@ export function getRequestPanelHtml(input: RequestPanelHtmlInput): string {
     requestPanelTheme,
     sessionId: input.sessionId ?? '',
     profileName: input.profileName ?? 'default',
+    allowInsecureCertificates: input.allowInsecureCertificates === true,
   });
 
   return /*html*/ `<!DOCTYPE html>

@@ -14,6 +14,7 @@ import {
   formatCollectionRunReportJson,
   formatCollectionRunReportMarkdown,
 } from './runnerReport';
+import { RequestBodyService } from '../../services/RequestBodyService';
 import { ScriptRunner } from '../../services/ScriptRunner';
 import { LocalizationService } from '../../services/LocalizationService';
 import { ExecutionContext, hasEnvironmentChanges } from './executionContext';
@@ -394,6 +395,7 @@ export class CollectionRunner {
           statusText: result.result.statusText,
           time: result.result.time,
           error: result.result.error,
+          requestFailed: result.result.failed,
           tests: result.result.tests,
           response: webviewResponse,
           passed,
@@ -487,7 +489,7 @@ export class CollectionRunner {
     let requestState = createScriptableRequest({
       method: initialMethod,
       url: req.url,
-      headers: req.headers ?? [],
+      headers: RequestBodyService.withDefaultContentType(req.headers ?? [], initialBodyType),
       params: req.params ?? [],
       body: req.body ?? '',
       bodyType: initialBodyType,
@@ -736,7 +738,9 @@ export class CollectionRunner {
         time,
         error,
         response,
-        failed: status >= 400 || !!error,
+        // 테스트를 작성했다면 그 결과가 기준이다. 404를 기대한 테스트가 통과하면 성공이며,
+        // 테스트가 없을 때만 HTTP 상태로 판단한다. 전송·스크립트 오류는 항상 실패다.
+        failed: !!error || (tests.length === 0 && status >= 400),
         tests,
       },
     };

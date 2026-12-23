@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import { RequestExportService } from '../../services/RequestExportService';
-import { KeyValue } from '../../models/types';
+import { KeyValue, RequestBodyType } from '../../models/types';
 
 describe('RequestExportService', () => {
   const vars: KeyValue[] = [
@@ -47,6 +47,20 @@ describe('RequestExportService', () => {
     assert.strictEqual(exported.auth?.type, 'basic');
     assert.strictEqual(exported.auth?.basic?.username, 'demo-user');
     assert.strictEqual(exported.auth?.basic?.password, 'secret');
+  });
+
+  it('저장된 요청에도 패널 전송과 같은 Content-Type을 내보내고 사용자가 정한 값은 유지한다', () => {
+    const resolve = (bodyType: RequestBodyType, headers: KeyValue[] = []) => RequestExportService.resolve({
+      method: 'POST', url: 'https://e.test', headers, params: [], body: '{}', bodyType, auth: { type: 'none' },
+    }, vars).headers?.filter((header) => header.key.toLowerCase() === 'content-type');
+    assert.deepStrictEqual(resolve('json')?.map((header) => header.value), ['application/json']);
+    assert.deepStrictEqual(resolve('form')?.map((header) => header.value), ['application/x-www-form-urlencoded']);
+    assert.deepStrictEqual(resolve('none'), []);
+    assert.deepStrictEqual(resolve('formdata'), []);
+    assert.deepStrictEqual(resolve('json', [{ key: 'content-type', value: 'application/problem+json', enabled: true }])
+      ?.map((header) => header.value), ['application/problem+json']);
+    // 비활성 행은 Content-Type을 일부러 뺀 것이므로 자동으로 다시 붙이지 않는다.
+    assert.ok(!resolve('json', [{ key: 'Content-Type', value: 'x', enabled: false }])?.some((header) => header.enabled !== false));
   });
 
   it('merges workspace default headers unless the tab skips them or already overrides the key', () => {

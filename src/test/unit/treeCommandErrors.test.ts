@@ -115,7 +115,8 @@ describe('Tree command error delivery', () => {
     it(`delivers ${name} storage failures through its registered command`, async () => {
       failure = new Error('Workspace backup recovery is locked at isolated-fixture.lock');
       const command = commands.get(`tessra.${name}`)!;
-      const completion = command({ kind: 'collection', collection: { id: 'c', name: 'Fixture', items: [] } });
+      const completion = command(name.endsWith('Environment') ? { id: 'e', name: 'Fixture', variables: [] }
+        : { kind: 'collection', collection: { id: 'c', name: 'Fixture', items: [] } });
       await completion;
       await pendingMutation?.catch(() => undefined);
       assert.deepStrictEqual(notices, [failure.message]);

@@ -1,4 +1,5 @@
 import { FormDataField, RequestBodyType } from '../models/types';
+import { encodeQueryComponent } from './urlQuery';
 
 /**
  * Body Type Conversion — 구조적 편의 변환 (스키마 인식 없음).
@@ -486,11 +487,11 @@ export function jsonToFormUrlEncoded(value: unknown): string {
   return Object.keys(flat.obj)
     .map((key) => {
       const raw = flat.obj[key];
-      const encodedKey = encodeURIComponent(key);
+      const encodedKey = encodeQueryComponent(key);
       if (raw === null) {
         return `${encodedKey}=`;
       }
-      return `${encodedKey}=${encodeURIComponent(String(raw))}`;
+      return `${encodedKey}=${encodeQueryComponent(raw)}`;
     })
     .join('&');
 }

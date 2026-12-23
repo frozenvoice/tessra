@@ -605,6 +605,7 @@ export interface UpdateLocalizationMessage {
   strings: Record<string, string>;
   dateLocale: string;
   requestPanelTheme?: string;
+  allowInsecureCertificates?: boolean;
 }
 
 export interface LoadDefaultHeadersMessage {

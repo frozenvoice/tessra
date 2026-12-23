@@ -28,12 +28,19 @@ export interface HttpSendOptions {
   sseOptions?: SseStreamOptions;
 }
 
+type RequestHeaderMap = Record<string, string | string[]>;
+
 // Node.js 내장 http/https 모듈로 HTTP 요청 실행
 export class HttpService {
   static readonly DEFAULT_MAX_RESPONSE_SIZE_BYTES = 10 * 1024 * 1024;
   private static readonly MAX_CONTENT_ENCODING_LAYERS = 5;
   private static readonly REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
   private static readonly MAX_REDIRECTS = 10;
+  // 값이 하나여야 하는 헤더다. 나머지 같은 이름 헤더는 입력한 순서대로 모두 보낸다.
+  private static readonly SINGLE_VALUE_REQUEST_HEADERS = new Set([
+    'authorization', 'content-length', 'content-type', 'expect', 'from', 'host', 'if-modified-since',
+    'if-unmodified-since', 'max-forwards', 'proxy-authorization', 'referer', 'transfer-encoding', 'user-agent',
+  ]);
   private static readonly TEXT_CONTENT_TYPES = new Set([
     'application/json',
     'application/xml',
@@ -53,12 +60,7 @@ export class HttpService {
     body: string | Buffer,
     options: HttpSendOptions = {}
   ): SendHandle {
-    const baseHeaders: Record<string, string> = {};
-    for (const header of headers) {
-      if (header.enabled && header.key) {
-        baseHeaders[header.key] = header.value;
-      }
-    }
+    const baseHeaders = HttpService.buildRequestHeaders(headers);
 
     const timeoutSec = Math.max(0, options.timeoutSec ?? 0);
     const allowInsecureHttps = options.allowInsecureHttps === true;
@@ -165,7 +167,7 @@ export class HttpService {
         };
       };
 
-      const deleteHeaderCaseInsensitive = (map: Record<string, string>, headerName: string): void => {
+      const deleteHeaderCaseInsensitive = (map: RequestHeaderMap, headerName: string): void => {
         for (const key of Object.keys(map)) {
           if (key.toLowerCase() === headerName.toLowerCase()) {
             delete map[key];
@@ -186,7 +188,7 @@ export class HttpService {
           || normalized.includes('token');
       };
 
-      const deleteSensitiveRedirectHeaders = (map: Record<string, string>): void => {
+      const deleteSensitiveRedirectHeaders = (map: RequestHeaderMap): void => {
         for (const key of Object.keys(map)) {
           if (isSensitiveRedirectHeader(key)) {
             delete map[key];
@@ -200,8 +202,8 @@ export class HttpService {
         currentUrl: string,
         currentBody: string | Buffer,
         responseHeaders: Record<string, string>,
-        currentHeaders: Record<string, string>
-      ): { nextMethod: HttpMethod; nextUrl: string; nextBody: string | Buffer; nextHeaders: Record<string, string> } | null => {
+        currentHeaders: RequestHeaderMap
+      ): { nextMethod: HttpMethod; nextUrl: string; nextBody: string | Buffer; nextHeaders: RequestHeaderMap } | null => {
         const location = Object.entries(responseHeaders).find(([key]) => key.toLowerCase() === 'location')?.[1];
         if (!location) { return null; }
 
@@ -229,6 +231,7 @@ export class HttpService {
           nextBody = '';
           deleteHeaderCaseInsensitive(nextHeaders, 'content-length');
           deleteHeaderCaseInsensitive(nextHeaders, 'content-type');
+          deleteHeaderCaseInsensitive(nextHeaders, 'transfer-encoding');
         }
 
         return {
@@ -243,7 +246,7 @@ export class HttpService {
         currentMethod: HttpMethod,
         currentUrl: string,
         currentBody: string | Buffer,
-        currentHeaders: Record<string, string>,
+        currentHeaders: RequestHeaderMap,
         redirectCount: number
       ) => {
         if (!checkDeadline()) { return; }
@@ -264,6 +267,9 @@ export class HttpService {
           safeReject(error);
           return;
         }
+        if (redirectCount === 0) { HttpService.applyUrlCredentials(parsedUrl, currentHeaders); }
+        // HEAD는 응답 본문이 없는 조회이므로 본문을 보내지 않는다.
+        const requestBody = currentMethod === 'HEAD' ? '' : currentBody;
         const isHttps = parsedUrl.protocol === 'https:';
         const transport = isHttps ? https : http;
         const requestOptions: http.RequestOptions & { rejectUnauthorized?: boolean } = {
@@ -271,7 +277,7 @@ export class HttpService {
           hostname: parsedUrl.hostname,
           port: parsedUrl.port || (isHttps ? 443 : 80),
           path: parsedUrl.pathname + parsedUrl.search,
-          headers: currentHeaders,
+          headers: HttpService.withBodyLength(currentHeaders, requestBody),
         };
 
         if (isHttps && allowInsecureHttps) {
@@ -445,8 +451,8 @@ export class HttpService {
             });
           }
 
-          if (currentBody && currentMethod !== 'GET' && currentMethod !== 'HEAD') {
-            request.write(currentBody);
+          if (requestBody.length > 0) {
+            request.write(requestBody);
           }
 
           request.end();
@@ -465,6 +471,50 @@ export class HttpService {
         abortRequest();
       },
     };
+  }
+
+  private static buildRequestHeaders(headers: KeyValue[]): RequestHeaderMap {
+    const names = new Map<string, string>();
+    const result: RequestHeaderMap = {};
+    for (const header of headers) {
+      if (!header.enabled || !header.key) { continue; }
+      const normalized = header.key.toLowerCase();
+      const previousName = names.get(normalized);
+      if (previousName === undefined || HttpService.SINGLE_VALUE_REQUEST_HEADERS.has(normalized)) {
+        if (previousName !== undefined) { delete result[previousName]; }
+        names.set(normalized, header.key);
+        result[header.key] = header.value;
+        continue;
+      }
+      const previousValue = result[previousName];
+      result[previousName] = [...(Array.isArray(previousValue) ? previousValue : [previousValue]), header.value];
+    }
+    return result;
+  }
+
+  // URL의 user:pass@는 Basic 인증으로 보낸다. 직접 지정한 Authorization이 우선한다.
+  // 일반 Authorization 헤더와 같으므로 교차 origin 리다이렉트에서는 함께 제거된다.
+  private static applyUrlCredentials(url: URL, headers: RequestHeaderMap): void {
+    if (!url.username && !url.password) { return; }
+    if (Object.keys(headers).some((key) => key.toLowerCase() === 'authorization')) { return; }
+    const decode = (value: string): string => {
+      try { return decodeURIComponent(value); } catch { return value; }
+    };
+    const credentials = `${decode(url.username)}:${decode(url.password)}`;
+    headers['Authorization'] = `Basic ${Buffer.from(credentials).toString('base64')}`;
+  }
+
+  // Node는 DELETE/OPTIONS/GET 본문에 길이 정보를 붙이지 않고 write()를 쓰면 POST도 chunked로 보낸다.
+  // 본문 전체를 이미 알고 있으므로 길이를 명시하되, 사용자가 고른 Transfer-Encoding은 유지한다.
+  private static withBodyLength(headers: RequestHeaderMap, body: string | Buffer): RequestHeaderMap {
+    const hasTransferEncoding = Object.keys(headers).some((key) => key.toLowerCase() === 'transfer-encoding');
+    if (hasTransferEncoding || body.length === 0) { return headers; }
+    const result: RequestHeaderMap = {};
+    for (const [key, value] of Object.entries(headers)) {
+      if (key.toLowerCase() !== 'content-length') { result[key] = value; }
+    }
+    result['Content-Length'] = String(Buffer.byteLength(body));
+    return result;
   }
 
   private static normalizeMaxResponseSizeBytes(value: number | undefined): number {

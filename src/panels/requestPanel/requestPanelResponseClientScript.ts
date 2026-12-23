@@ -248,7 +248,7 @@ function showCompareSettings() {
         ignoreHeaders: DEFAULT_COMPARE_IGNORE_HEADERS,
         ignoreJsonPaths: DEFAULT_COMPARE_IGNORE_JSON_PATHS
       });
-      renderContent();
+      renderRequestActivity();
       debouncePersist();
       return;
     }
@@ -265,7 +265,7 @@ function showCompareSettings() {
     );
     compareSettings = normalizeCompareSettings(draft);
     overlay.remove();
-    renderContent();
+    renderRequestActivity();
     debouncePersist();
   });
 }
@@ -1093,7 +1093,7 @@ function bindResponseViewerEvents(mc) {
     const tab = tabs.find(t => t.id === activeTabId);
     if (tab?.response?.body) {
       try {
-        const parsed = JSON.parse(tab.response.body);
+        const parsed = TessraClientRuntime.parseJsonLossless(tab.response.body);
         mountJsonTree(treeContainer, parsed);
       } catch {}
     }
@@ -1144,8 +1144,8 @@ function buildJsonTree(val, key, isLast, path, depth, state) {
   if (typeof val === 'boolean') {
     return '<div class="jt-row"' + pathAttr + rowTitle + '><span class="jt-toggle"></span>' + keyHtml + '<span class="jt-bool">' + val + '</span>' + comma + copyBtn + '</div>';
   }
-  if (typeof val === 'number') {
-    return '<div class="jt-row"' + pathAttr + rowTitle + '><span class="jt-toggle"></span>' + keyHtml + '<span class="jt-num">' + val + '</span>' + comma + copyBtn + '</div>';
+  if (typeof val === 'number' || TessraClientRuntime.isJsonNumber(val)) {
+    return '<div class="jt-row"' + pathAttr + rowTitle + '><span class="jt-toggle"></span>' + keyHtml + '<span class="jt-num">' + escapeHtml(String(val)) + '</span>' + comma + copyBtn + '</div>';
   }
   if (typeof val === 'string') {
     return '<div class="jt-row"' + pathAttr + rowTitle + '><span class="jt-toggle"></span>' + keyHtml + '<span class="jt-str">' + escapeHtml('"' + val + '"') + '</span>' + comma + copyBtn + '</div>';
@@ -1260,7 +1260,7 @@ function stringifyJsonValue(value) {
   if (typeof value === 'string') return value;
   if (value === undefined) return 'undefined';
   try {
-    return JSON.stringify(value, null, 2);
+    return TessraClientRuntime.stringifyJsonLossless(value, 2);
   } catch (err) {
     return String(value);
   }
@@ -1460,7 +1460,7 @@ function highlightBody(body, lang) {
     return escapeHtml(body);
   }
   if (lang === 'json') {
-    try { body = JSON.stringify(JSON.parse(body), null, 2); } catch {}
+    try { body = TessraClientRuntime.formatJson(body, 'pretty', 2); } catch {}
   }
   var actualLang = lang === '_formatted_json' ? 'json' : lang;
   
@@ -1703,7 +1703,7 @@ function applyFormat(mc) {
     var treeEl = mc.querySelector('.js-res-tree');
     if (treeEl && !treeEl.hasChildNodes()) {
       try {
-        var parsed = JSON.parse(body);
+        var parsed = TessraClientRuntime.parseJsonLossless(body);
         mountJsonTree(treeEl, parsed);
       } catch {}
     }

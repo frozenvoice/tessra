@@ -27,11 +27,28 @@
 - One click on a Runner export action sends one export request.
 - WebSocket disconnect releases retained fragments and closes the transport after a bounded wait for the peer.
 - Malformed tab-state updates cannot overwrite saved drafts with an empty tab list.
+- Script trust is confirmed in a dialog inside the panel. Previously the confirmation could not open, so requests with untrusted scripts could not be sent.
+- Choosing **Save** while closing a tab without a URL saves its headers and body. The tab stays open if the save is cancelled or fails.
+- Focus and typed text stay in place while requests start or stop and while responses, WebSocket messages and environment saves arrive. Refreshing the environment editor no longer saves older values or values from another environment.
+- Editing the URL and Params together keeps disabled parameters, duplicate keys and the original encoding. Headers that share a name are all sent, as are URL credentials and `GET`, `DELETE` and `OPTIONS` bodies.
+- Collection Runner judges a request that has tests by its test results, so tests that expect a 4xx or 5xx response can pass.
+- A failed WebSocket message send no longer marks an open connection as failed.
+- The JSON tree, formatting and compare keep every digit of large integers. Formatting time for large XML responses is proportional to their size.
+- Postman import preserves request scripts, inherited authentication, the v2.0 authentication format, `{{variables}}` in URLs and the original query. It reports authentication it cannot represent and scripts attached to collections or folders.
+- cURL import handles `--json`, Bash `$'…'`, empty arguments and URLs without a scheme. Generated Java supports form data with several files and `PATCH`; generated PowerShell escapes smart quotes.
+- Importing the same collection twice creates copies that can be edited separately. For collections whose IDs were already duplicated, delete removes only the item selected in the tree.
+- Saving a request that changed in another window using the same profile asks before overwriting, and the other window's open tabs are kept. Older collection or environment data cannot replace a newer file.
+- Importing `.env` files keeps changes and secret protection saved while the confirmation is open.
+- Renaming the active profile keeps open drafts in the renamed profile.
+- The history limit counts only entries that are not pinned, and the `pinned:no` filter shows entries that were never pinned.
+- Commands that need a tree item are hidden from the Command Palette. Running one from a shortcut explains that an item must be selected.
 
 ## Security and data protection
 
 - Ordinary HTTP responses enforce size limits as bytes arrive, including intermediate decompression output. HTTP and SSE responses accept up to five compression layers.
 - YAML import bounds document bytes, nesting and node count. It rejects duplicate keys, anchors, aliases and merge keys, and does not fetch remote references.
+- `tessra.allowInsecureCertificates` can be enabled in user settings only. If you enabled it in workspace settings, move it to user settings. The request status strip shows a warning while it is on.
+- HTML Preview removes `class` and `data-*` attributes from responses.
 - Secret-variable deletion persists removal of the JSON reference before deleting the keychain value. Failure recovery preserves existing references and concurrent variable edits. Interrupted replacement or deletion can leave an unreferenced key in SecretStorage, where Tessra retains it.
 - Workspace backup import keeps the original five store files before replacement, including whether each file existed. Interrupted imports recover on the next profile access. If recovery itself is terminated, Tessra resumes when the original recovery data is valid and its recorded owner has exited. Older empty locks, uncertain ownership and missing recovery data trigger instructions for checking the retained files and pre-import backup. All saved originals are validated before any file is restored, and incomplete recovery data is retained for inspection. Restored scripts require explicit trust again.
 - Saves validate the existing JSON file even when no read preceded the save. A damaged store remains intact and the save is rejected.

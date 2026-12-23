@@ -12,7 +12,7 @@ function setup() {
   const created: Array<{ textContent: string; children: unknown[] }> = [];
   const context = vm.createContext({ tabs: [tab], activeTabId: 'inactive', TextEncoder,
     tr: (key: string) => key, tf: (key: string, args: unknown) => key + JSON.stringify(args), escapeHtml: (value: string) => value,
-    mainContent: { querySelector: () => null }, renderContent: () => renders.push(1), runnerOverlay: null,
+    mainContent: { querySelector: () => null }, renderRequestActivity: () => renders.push(1), runnerOverlay: null,
     document: { createElement() {
       const node = { textContent: '', className: '', dataset: {}, children: [] as unknown[], setAttribute() {},
         appendChild(child: unknown) { this.children.push(child); } };

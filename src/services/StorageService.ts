@@ -67,6 +67,42 @@ export interface HistorySnapshot {
   readonly count: number;
 }
 
+// 값이 없거나 기본값인 필드는 저장 경로에 따라 생략될 수 있어 내용 비교에서 제외한다.
+const REQUEST_CONTENT_DEFAULTS: Record<string, unknown> = {
+  requestType: 'http', bodyType: 'none', followRedirects: false, saveToHistory: true, tlsValidation: 'default',
+  maxResponseSizeKb: 10 * 1024, stopAfterHeaders: false, skipDefaultHeaders: false, disableScripts: false, scriptsTrusted: true,
+  webSocketKeepAliveEnabled: false, webSocketKeepAliveIntervalSeconds: 30, webSocketKeepAliveMessage: 'ping',
+};
+const REQUEST_CONTENT_FIELDS = [
+  'method', 'url', 'headers', 'params', 'pathVariableOverrides', 'body', 'formData', 'binaryFilePath', 'auth', 'scripts',
+  'timeout', 'retryCount', 'retryDelayMs', ...Object.keys(REQUEST_CONTENT_DEFAULTS),
+] as const;
+
+/** 창 사이의 요청 내용 비교용 식별값. 이름과 화면 표시 상태는 포함하지 않는다. */
+export function requestContentFingerprint(request: Partial<Request> | Partial<TabState>): string {
+  const canonical = (value: unknown): unknown => {
+    if (value === undefined || value === null || value === '' || value === 0) { return undefined; }
+    if (Array.isArray(value)) { return value.length > 0 ? value.map((entry) => canonical(entry) ?? null) : undefined; }
+    if (typeof value !== 'object') { return value; }
+    const entries = Object.entries(value)
+      .map(([key, child]): [string, unknown] => [key, canonical(child)])
+      .filter(([, child]) => child !== undefined)
+      .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+    return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+  };
+  const source = request as Record<string, unknown>;
+  const content: Record<string, unknown> = {};
+  for (const field of REQUEST_CONTENT_FIELDS) {
+    if (source[field] !== REQUEST_CONTENT_DEFAULTS[field]) { content[field] = source[field]; }
+  }
+  // form-data 행 ID는 화면에서 다시 만들어질 수 있다.
+  if (Array.isArray(content.formData)) {
+    content.formData = content.formData.map((row: FormDataField) => ({ ...row, id: undefined }));
+  }
+  if ((content.auth as AuthConfig | undefined)?.type === 'none') { delete content.auth; }
+  return createHash('sha256').update(JSON.stringify(canonical(content)) ?? '').digest('hex');
+}
+
 // globalStorage 경로에 JSON 파일로 데이터 영속화
 export class StorageService {
   private static readonly DEFAULT_PROFILE_NAME = 'default';
@@ -98,9 +134,20 @@ export class StorageService {
   private legacyMigrationError: string | null = null;
   private readonly corruptJsonWarnings = new Set<string>();
   private readonly historySnapshots = new Map<string, { fingerprint: string; snapshot: HistorySnapshot }>();
+  // 호출자에게 준 복사본이 어느 파일 내용에서 왔는지 기억해, 오래된 복사본의 저장만 거부한다.
+  private readonly sourceRevisions = new WeakMap<object, { filePath: string; revision: string }>();
+  private static readonly REVISION_TRACKED_FILES = new Set(['collections.json', 'environments.json', 'default-headers.json', 'variables.json']);
+  // 이름을 바꾸기 전에 시작된 작업이 옛 프로필 폴더를 다시 만들지 않게 한다.
+  private readonly profileRenames = new Map<string, { newName: string; deactivated: boolean }>();
+  // 이 창이 저장했거나 화면에 복원한 탭. 다른 창의 탭과 구분하며 창을 다시 로드해도 유지한다.
+  private static readonly TAB_OWNERSHIP_KEY = 'tessra.tabOwnership.';
+  private readonly tabOwnership = new Map<string, Set<string>>();
+  private readonly workspaceState: vscode.Memento | undefined;
+  private sharedTabsNoticeShown = false;
 
   constructor(context: vscode.ExtensionContext) {
     this.rootStoragePath = context.globalStorageUri.fsPath;
+    this.workspaceState = context.workspaceState;
     this.ensureDir(this.rootStoragePath);
     try {
       this.migratedLegacyStorage = this.migrateLegacyStorageIfNeeded();
@@ -198,17 +245,30 @@ export class StorageService {
       return data as { name?: string; id?: string };
     });
     this.requireRecoveredJson(metaPath);
-    if (meta.name && meta.name !== profileName) { throw new Error('Workspace profile identity does not match.'); }
+    const currentName = this.resolveRenamedProfile(profileName);
+    if (meta.name && meta.name !== currentName) { throw new Error('Workspace profile identity does not match.'); }
     if (meta.id) {
       if (!StorageService.isStableVariableId(meta.id)) { throw new Error('Invalid workspace profile identity.'); }
       return meta.id;
     }
     const id = randomUUID();
-    this.writeJsonFile(metaPath, { ...meta, name: profileName, id });
+    this.writeJsonFile(metaPath, { ...meta, name: currentName, id });
     return id;
   }
 
-  private getStoragePathForProfile(profileName: string): string {
+  /** 이름 변경 전에 고정된 프로필 이름을 현재 이름으로 해석한다. 옛 이름을 다시 활성화하면 별도 프로필로 취급한다. */
+  private resolveRenamedProfile(profileName: string): string {
+    if (this.profileRenames.size === 0) { return profileName; }
+    const activeName = this.getWorkspaceProfileName();
+    for (const [oldName, rename] of this.profileRenames) {
+      if (activeName !== oldName) { rename.deactivated = true; }
+      else if (rename.deactivated) { this.profileRenames.delete(oldName); }
+    }
+    return this.profileRenames.get(profileName)?.newName ?? profileName;
+  }
+
+  private getStoragePathForProfile(requestedName: string): string {
+    const profileName = this.resolveRenamedProfile(requestedName);
     if (profileName === StorageService.DEFAULT_PROFILE_NAME) {
       this.recoverInterruptedImport(this.rootStoragePath);
       return this.rootStoragePath;
@@ -300,7 +360,7 @@ export class StorageService {
   }
 
   private getActiveStoragePath(): string {
-    const profileName = this.getWorkspaceProfileName();
+    const profileName = this.resolveRenamedProfile(this.getWorkspaceProfileName());
     if (profileName === StorageService.DEFAULT_PROFILE_NAME) {
       this.ensureDir(this.rootStoragePath);
       this.recoverInterruptedImport(this.rootStoragePath);
@@ -382,13 +442,34 @@ export class StorageService {
         const parsed: unknown = JSON.parse(raw);
         const result = normalize ? normalize(parsed) : parsed as T;
         this.corruptJsonWarnings.delete(filePath);
+        this.rememberSource(filePath, result, raw);
         return result;
       }
       this.corruptJsonWarnings.delete(filePath);
+      this.rememberSource(filePath, fallback, null);
     } catch (err: unknown) {
       this.handleCorruptJson(filePath, err);
     }
     return fallback;
+  }
+
+  private rememberSource(filePath: string, value: unknown, raw: string | null): void {
+    if (!value || typeof value !== 'object' || !StorageService.REVISION_TRACKED_FILES.has(path.basename(filePath))) { return; }
+    this.sourceRevisions.set(value, { filePath, revision: this.contentRevision(raw) });
+  }
+
+  private contentRevision(raw: string | null): string {
+    return raw === null ? 'missing' : createHash('sha256').update(raw).digest('hex');
+  }
+
+  // 읽은 뒤 다른 창이 저장한 파일을 오래된 복사본으로 덮지 않는다. 새로 만든 데이터는 검사 대상이 아니다.
+  private requireCurrentSource(filePath: string, source: unknown): void {
+    const read = source && typeof source === 'object' ? this.sourceRevisions.get(source) : undefined;
+    if (!read) { return; }
+    const raw = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf-8') : null;
+    if (read.filePath !== filePath || read.revision !== this.contentRevision(raw)) {
+      throw new Error(LocalizationService.t('error.storageChangedElsewhere', { file: path.basename(filePath) }));
+    }
   }
 
   private handleCorruptJson(filePath: string, err: unknown): void {
@@ -426,24 +507,27 @@ export class StorageService {
     return candidate;
   }
 
-  private writeJson(filePath: string, data: unknown): void {
+  private writeJson(filePath: string, data: unknown, source: unknown = data): void {
     const dirPath = path.dirname(filePath);
     this.ensureDir(dirPath);
     if (path.basename(filePath) !== StorageService.PROFILE_META_FILE && dirPath !== this.rootStoragePath) {
-      const profileName = this.getWorkspaceProfileName();
+      const profileName = this.resolveRenamedProfile(this.getWorkspaceProfileName());
       if (profileName !== StorageService.DEFAULT_PROFILE_NAME) {
         this.ensureProfileMeta(dirPath, profileName);
       }
     }
 
-    this.writeJsonFile(filePath, data);
+    this.writeJsonFile(filePath, data, source);
   }
 
-  private writeJsonFile(filePath: string, data: unknown): void {
+  private writeJsonFile(filePath: string, data: unknown, source: unknown = data): void {
     this.requireRecoveredJson(filePath);
     this.validateExistingStore(filePath);
+    this.requireCurrentSource(filePath, source);
     // 완료된 참조는 값 property도 제외하며 pending의 복구용 원본은 유지한다.
-    this.writeFileAtomically(filePath, stringifySecretReferences(data));
+    const contents = stringifySecretReferences(data);
+    this.writeFileAtomically(filePath, contents);
+    this.rememberSource(filePath, source, contents);
   }
 
   private validateExistingStore(filePath: string): void {
@@ -1080,15 +1164,15 @@ export class StorageService {
     return removed;
   }
 
-  // 히스토리 자동 정리: maxItems 초과 시 pinned 아닌 오래된 항목부터 삭제
+  // 히스토리 자동 정리: pinned 아닌 항목만 maxItems에 세고 초과분을 오래된 순서로 삭제한다.
   // 삭제된 개수를 반환
   pruneHistory(history: HistoryEntry[]): number {
     const maxItems = vscode.workspace.getConfiguration('tessra').get<number>('historyMaxItems', 500);
-    if (history.length <= maxItems) { return 0; }
+    const excess = history.filter((entry) => !entry.pinned).length - maxItems;
 
     let removed = 0;
     // 뒤(오래된 것)부터 순회하며 pinned 아닌 항목 삭제
-    for (let i = history.length - 1; i >= 0 && history.length > maxItems; i--) {
+    for (let i = history.length - 1; i >= 0 && removed < excess; i--) {
       if (!history[i].pinned) {
         history.splice(i, 1);
         removed++;
@@ -1115,7 +1199,7 @@ export class StorageService {
   }
 
   saveEnvironments(environments: Environment[]): void {
-    this.writeJson(this.resolveFilePath('environments.json'), this.normalizeEnvironmentArray(environments, 'Environments'));
+    this.writeJson(this.resolveFilePath('environments.json'), this.normalizeEnvironmentArray(environments, 'Environments'), environments);
   }
 
   getEnvironment(id: string): Environment | undefined {
@@ -1264,7 +1348,7 @@ export class StorageService {
   }
 
   saveVariables(variables: KeyValue[]): void {
-    this.writeJson(this.resolveFilePath('variables.json'), this.normalizeVariableArray(variables, 'Variables'));
+    this.writeJson(this.resolveFilePath('variables.json'), this.normalizeVariableArray(variables, 'Variables'), variables);
   }
 
   private exportVariableReferences(variables: KeyValue[]): KeyValue[] {
@@ -1587,14 +1671,77 @@ export class StorageService {
   }
 
   saveTabState(tabs: TabState[], activeIndex: number, compareSettings?: CompareSettings): void {
-    this.writeJson(this.resolveFilePath('tab-state.json'), { tabs, activeIndex, compareSettings });
+    this.writeTabState(this.resolveFilePath('tab-state.json'), this.getWorkspaceProfileName(), { tabs, activeIndex, compareSettings });
   }
 
-  saveTabStateForProfile(profileName: string, tabs: TabState[], activeIndex: number, compareSettings?: CompareSettings): void {
+  /** 화면에 복원한 탭은 이 창의 탭이 된다. 이후 편집·닫기는 다른 창의 탭 삭제로 취급하지 않는다. */
+  adoptTabState(profileName: string, state: StoredTabState | null): void {
+    const owned = new Set(this.getTabOwnership(profileName));
+    for (const tab of state?.tabs ?? []) { owned.add(this.tabFingerprint(tab)); }
+    this.setTabOwnership(profileName, owned);
+  }
+
+  hasTabOwnership(profileName: string): boolean {
+    return this.getTabOwnership(profileName) !== undefined;
+  }
+
+  private getTabOwnership(profileName: string): Set<string> | undefined {
+    const currentName = this.resolveRenamedProfile(profileName);
+    const cached = this.tabOwnership.get(currentName);
+    if (cached) { return cached; }
+    const stored = this.workspaceState?.get<unknown>(StorageService.TAB_OWNERSHIP_KEY + currentName);
+    return Array.isArray(stored) ? new Set(stored.filter((value): value is string => typeof value === 'string')) : undefined;
+  }
+
+  private setTabOwnership(profileName: string, owned: Set<string>): void {
+    const currentName = this.resolveRenamedProfile(profileName);
+    const previous = this.getTabOwnership(currentName);
+    this.tabOwnership.set(currentName, owned);
+    if (previous && previous.size === owned.size && [...owned].every((value) => previous.has(value))) { return; }
+    this.storeTabOwnership(currentName, owned);
+  }
+
+  private storeTabOwnership(profileName: string, owned: Set<string> | undefined): void {
+    // 내용 해시만 저장한다. 실패하면 다음 창 로드에서 탭이 중복될 수 있지만 사라지지는 않는다.
+    this.workspaceState?.update(StorageService.TAB_OWNERSHIP_KEY + profileName, owned && [...owned]).then(undefined, () => undefined);
+  }
+
+  private tabFingerprint(tab: TabState): string {
+    return createHash('sha256').update(JSON.stringify([requestContentFingerprint(tab), tab.requestId ?? '', tab.name])).digest('hex');
+  }
+
+  private hasTabContent(tab: TabState): boolean {
+    const filled = (rows?: Array<{ key: string; value: string }>) => (rows ?? []).some((row) => row.key || row.value);
+    return Boolean(tab.requestId || tab.url || tab.body || tab.binaryFilePath || tab.scripts?.preRequest || tab.scripts?.test)
+      || (tab.auth?.type ?? 'none') !== 'none' || filled(tab.headers) || filled(tab.params) || filled(tab.formData);
+  }
+
+  // 같은 프로필을 쓰는 다른 창의 탭은 이 창의 탭 뒤에 남긴다. 이 창이 이전에 저장한 탭은 최신 탭으로 교체한다.
+  private writeTabState(filePath: string, profileName: string, state: StoredTabState): void {
+    const stored = this.readJson<StoredTabState | null>(filePath, null, (value) => this.normalizeStoredTabState(value, 'Tab state'));
+    this.requireRecoveredJson(filePath);
+    const current = new Set(state.tabs.map((tab) => this.tabFingerprint(tab)));
+    const known = new Set([...current, ...this.getTabOwnership(profileName) ?? []]);
+    const otherTabs = (stored?.tabs ?? []).filter((tab) => {
+      const fingerprint = this.tabFingerprint(tab);
+      if (known.has(fingerprint) || !this.hasTabContent(tab)) { return false; }
+      known.add(fingerprint);
+      return true;
+    });
+    this.writeJsonFile(filePath, { ...state, tabs: [...state.tabs, ...otherTabs] });
+    this.setTabOwnership(profileName, current);
+    if (otherTabs.length > 0 && !this.sharedTabsNoticeShown) {
+      this.sharedTabsNoticeShown = true;
+      vscode.window.showInformationMessage(LocalizationService.t('info.otherWindowTabsKept'));
+    }
+  }
+
+  saveTabStateForProfile(requestedName: string, tabs: TabState[], activeIndex: number, compareSettings?: CompareSettings): void {
+    const profileName = this.resolveRenamedProfile(requestedName);
     const profilePath = profileName === StorageService.DEFAULT_PROFILE_NAME ? this.rootStoragePath : this.resolveProfilePath(profileName);
     this.ensureDir(profilePath);
     if (profileName !== StorageService.DEFAULT_PROFILE_NAME) { this.ensureProfileMeta(profilePath, profileName); }
-    this.writeJsonFile(path.join(profilePath, 'tab-state.json'), { tabs, activeIndex, compareSettings });
+    this.writeTabState(path.join(profilePath, 'tab-state.json'), profileName, { tabs, activeIndex, compareSettings });
   }
 
   static validateWorkspaceProfileName(name: string): string {
@@ -1770,7 +1917,20 @@ export class StorageService {
       throw error;
     }
 
+    this.recordProfileRename(oldName, validatedNewName);
     return { oldName, newName: validatedNewName, oldPath, newPath };
+  }
+
+  private recordProfileRename(oldName: string, newName: string): void {
+    const owned = this.getTabOwnership(oldName);
+    this.tabOwnership.delete(oldName);
+    this.storeTabOwnership(oldName, undefined);
+    for (const rename of this.profileRenames.values()) {
+      if (rename.newName === oldName) { rename.newName = newName; }
+    }
+    this.profileRenames.delete(newName);
+    this.profileRenames.set(oldName, { newName, deactivated: this.getWorkspaceProfileName() !== oldName });
+    if (owned) { this.setTabOwnership(newName, owned); }
   }
 
   async deleteWorkspaceProfile(
@@ -1780,7 +1940,7 @@ export class StorageService {
     if (profileName === StorageService.DEFAULT_PROFILE_NAME) {
       throw new Error('Cannot delete the default workspace profile.');
     }
-    if (profileName === this.getWorkspaceProfileName()) {
+    if (profileName === this.resolveRenamedProfile(this.getWorkspaceProfileName())) {
       throw new Error('Cannot delete the currently active workspace profile. Switch to another profile first.');
     }
 
@@ -1829,6 +1989,11 @@ export class StorageService {
       }
     }
     fs.rmSync(resolvedTarget, { recursive: true, force: true });
+    this.tabOwnership.delete(profileName);
+    this.storeTabOwnership(profileName, undefined);
+    for (const [oldName, rename] of this.profileRenames) {
+      if (rename.newName === profileName) { this.profileRenames.delete(oldName); }
+    }
 
     return { deletedName: profileName, deletedSecretsCount };
   }

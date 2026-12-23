@@ -54,6 +54,7 @@
         },
         "tessra.allowInsecureCertificates": {
           "type": "boolean",
+          "scope": "machine",
           "default": false,
           "description": "%configuration.allowInsecureCertificates.description%"
         },
@@ -342,6 +343,64 @@
       ]
     },
     "menus": {
+      "commandPalette": [
+        {
+          "command": "tessra.createFolder",
+          "when": "false"
+        },
+        {
+          "command": "tessra.rename",
+          "when": "false"
+        },
+        {
+          "command": "tessra.delete",
+          "when": "false"
+        },
+        {
+          "command": "tessra.duplicateRequest",
+          "when": "false"
+        },
+        {
+          "command": "tessra.saveRequestAs",
+          "when": "false"
+        },
+        {
+          "command": "tessra.copyAsCurl",
+          "when": "false"
+        },
+        {
+          "command": "tessra.runCollection",
+          "when": "false"
+        },
+        {
+          "command": "tessra.pinHistory",
+          "when": "false"
+        },
+        {
+          "command": "tessra.unpinHistory",
+          "when": "false"
+        },
+        {
+          "command": "tessra.deletePinnedHistory",
+          "when": "false"
+        },
+        {
+          "command": "tessra.renameEnvironment",
+          "when": "false"
+        },
+        {
+          "command": "tessra.deleteEnvironment",
+          "when": "false"
+        },
+        {
+          "command": "tessra.editEnvironment",
+          "when": "false"
+        },
+        {
+          "command": "tessra.setActiveEnvironment",
+          "when": "false"
+        }
+      ],
       "view/title": [
         {
           "command": "tessra.newRequest",
