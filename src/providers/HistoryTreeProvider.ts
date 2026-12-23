@@ -271,7 +271,7 @@ export class HistoryTreeProvider
     if (filter.methods.length > 0 && !filter.methods.some((candidate) => method.includes(candidate))) { return false; }
     if (filter.hosts.length > 0 && !filter.hosts.some((candidate) => host.includes(candidate))) { return false; }
     if (filter.statuses.length > 0 && !filter.statuses.some((candidate) => this.matchesStatusFilter(status, candidate))) { return false; }
-    if (filter.pinned !== undefined && entry.pinned !== filter.pinned) { return false; }
+    if (filter.pinned !== undefined && Boolean(entry.pinned) !== filter.pinned) { return false; }
     return true;
   }
 

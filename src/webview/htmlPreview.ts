@@ -60,7 +60,8 @@ export function sanitizePreviewDocument(doc: Document): void {
     Array.from(element.attributes).forEach((attribute) => {
       const name = attribute.name.toLowerCase();
       const value = attribute.value.trim();
-      if (name.startsWith('on') || name === 'style' || name === 'srcset' || name === 'ping') {
+      // class와 data-*는 패널의 스타일과 위임 이벤트에 연결되므로 응답 HTML이 화면을 덮거나 동작을 일으킬 수 있다.
+      if (name.startsWith('on') || name.startsWith('data-') || name === 'class' || name === 'style' || name === 'srcset' || name === 'ping') {
         element.removeAttribute(attribute.name);
       } else if (isPreviewUrlAttribute(name) && value && !isPreviewSafeUrl(value)) {
         element.removeAttribute(attribute.name);

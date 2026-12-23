@@ -74,8 +74,8 @@ test.describe('E2E #28 UI clarity', () => {
     expect(geometry.left).toBeGreaterThanOrEqual(0);
     expect(geometry.right).toBeLessThanOrEqual(geometry.width);
     expect(geometry.overflow).toBeLessThanOrEqual(1);
-    await expect(frame.locator('[data-testid="request-params"] input[type="checkbox"]')).toHaveCount(0);
-    await frame.locator('.js-add-param').click();
+    // 전송해도 편집 중인 행을 다시 만들지 않으므로 추가해 둔 빈 행이 남는다. 위 history 확인처럼 전송에는 포함하지 않는다.
+    await expect(frame.locator('[data-testid="request-params"] input[type="checkbox"]')).toHaveCount(1);
     await expect(frame.getByRole('checkbox', { name: 'Enable row' }).first()).toBeVisible();
     await expect(frame.locator('[data-testid="request-params"] input').nth(1)).toHaveAttribute('aria-label', 'Key');
     await expect(frame.locator('[data-testid="request-params"] .js-kv-value')).toHaveAttribute('aria-label', 'Value');

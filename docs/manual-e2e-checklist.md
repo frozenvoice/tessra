@@ -31,6 +31,7 @@ Covered by `e2e/specs/*` against a real VS Code Electron host + localhost fixtur
 - Response EUC-KR/Shift_JIS/gzip/BOM decoding, invalid/unsupported warnings, and tab/pin preservation (`e2e/specs/26-response-charset.spec.ts`)
 - Total network deadline while body chunks arrive or retry waits, plus Stop/late-response cleanup (`e2e/specs/27-network-deadline.spec.ts`)
 - Clear context labels/column headings, JSON fold keyboard controls/copy bytes, and EN/KO/JA narrow layouts (`e2e/specs/28-ui-clarity.spec.ts`)
+- Script trust dialog (Cancel default, send after approval), one copy of each tab across an editor reopen, and focus kept in the environment, Body and WebSocket editors (`e2e/specs/34-editing-continuity.spec.ts`)
 - Critical UI regression gate (`npm run test:e2e:ui-regressions` → #18/#19/#20)
 
 Unusual OS / display-scaling context-menu behavior can still be spot-checked manually; the stable suite covers the keyboard context-menu path (see `docs/testing.md`).
@@ -43,7 +44,7 @@ Unusual OS / display-scaling context-menu behavior can still be spot-checked man
 - Deep Guide locale reading pass
 - WebSocket edge cases / Backup / full application restart restore
 - Dirty-close dialog and request-tab context menu keyboard behavior across OS/display settings
-- Script trust prompts and error wording; see `docs/script-security.md` for execution limits
+- Script trust dialog wording and error wording; see `docs/script-security.md` for execution limits
 
 ## Secret variables smoke
 
@@ -81,6 +82,10 @@ Use the packaged 1.3.0 VSIX, isolated profiles, local fixtures and synthetic sec
 - Rename an inactive custom profile, switch to it, then switch away before deleting it. Confirm `default` and the active profile are protected.
 - Stop during binary/multipart Body preparation and switch profiles during a delayed response. Confirm the fixture receives no request from canceled preparation and the new profile receives no late result.
 - Exercise interrupted backup recovery using the process-termination checks in [Testing](testing.md#workspace-backup-recovery). Preserve the recovery source when reviewing any manual recovery instructions.
+- Type with an IME (Korean or Japanese) in the Body editor while a response arrives. Confirm the composition is not interrupted.
+- Open the same profile in two VS Code windows. Save a request in one, then save the older copy in the other. Confirm the overwrite question, and that both windows' tabs appear after the panel is reopened.
+- Set `tessra.allowInsecureCertificates` in workspace settings and confirm it has no effect. Set it in user settings and confirm the `TLS insecure` status.
+- Import a Postman collection with inherited authentication, an unsupported authentication type and a collection script. Confirm the request authentication and both warnings.
 
 ## 1.2.8 Smoke (~8 min)
 

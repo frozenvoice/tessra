@@ -1,5 +1,13 @@
+import { JsonNumber, parseJsonLossless, stringifyJsonLossless } from '../../services/losslessJson';
+import { xmlTokenize, type XmlToken } from '../../services/xmlTokenizer';
 import { normalizeDurationMs } from './requestLifecycle';
 import type { CompareSettingsState, ResponseSnapshotState } from './types';
+
+export { parseJsonLossless, stringifyJsonLossless, xmlTokenize };
+
+export function isJsonNumber(value: unknown): value is JsonNumber {
+  return value instanceof JsonNumber;
+}
 
 export const DEFAULT_COMPARE_IGNORE_HEADERS = ['date', 'set-cookie', 'x-request-id', 'x-correlation-id', 'x-amzn-trace-id'];
 export const DEFAULT_COMPARE_IGNORE_JSON_PATHS = ['$.timestamp', '$.traceId', '$.requestId', '$.correlationId'];
@@ -155,43 +163,11 @@ export function detectLang(ct: string, body: string): string {
 
 export function formatJson(body: string, style: string, indent: string | number): string {
   try {
-    const parsed = JSON.parse(body);
-    if (style === 'compact') return JSON.stringify(parsed);
-    return JSON.stringify(parsed, null, indent);
+    const parsed = parseJsonLossless(body);
+    return stringifyJsonLossless(parsed, style === 'compact' ? undefined : indent);
   } catch {
     return body;
   }
-}
-
-export interface XmlToken {
-  type: 'text' | 'decl' | 'comment' | 'cdata' | 'close' | 'self' | 'open';
-  value: string;
-}
-
-export function xmlTokenize(xml: string): XmlToken[] {
-  const tokens: XmlToken[] = [];
-  const re = /(<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\/[^>]+>|<[^>]+?\/\s*>|<[^>]+>)/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(xml)) !== null) {
-    if (match.index > lastIndex) {
-      const text = xml.substring(lastIndex, match.index).trim();
-      if (text) tokens.push({ type: 'text', value: text });
-    }
-    const tag = match[1];
-    if (tag.startsWith('<?')) tokens.push({ type: 'decl', value: tag });
-    else if (tag.startsWith('<!--')) tokens.push({ type: 'comment', value: tag });
-    else if (tag.startsWith('<![CDATA[')) tokens.push({ type: 'cdata', value: tag });
-    else if (tag.startsWith('</')) tokens.push({ type: 'close', value: tag });
-    else if (tag.endsWith('/>')) tokens.push({ type: 'self', value: tag });
-    else tokens.push({ type: 'open', value: tag });
-    lastIndex = re.lastIndex;
-  }
-  if (lastIndex < xml.length) {
-    const tail = xml.substring(lastIndex).trim();
-    if (tail) tokens.push({ type: 'text', value: tail });
-  }
-  return tokens;
 }
 
 function indentStr(depth: number, indent: string): string {
@@ -264,7 +240,7 @@ export function xmlBuildInline(tokens: XmlToken[], indent: string): string {
 export function formatXml(xml: string, style: string, indent: string): string {
   const normalized = xml.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   if (style === 'compact') {
-    return normalized.replace(/>\s+</g, '><').replace(/^\s+|\s+$/g, '');
+    return normalized.replace(/>\s+</g, '><').trim();
   }
   const tokens = xmlTokenize(normalized);
   if (style === 'inline') {

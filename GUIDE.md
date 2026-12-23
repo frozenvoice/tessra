@@ -66,6 +66,7 @@ Body: {"env":"{{envName}}"}
 - The runner shows the active request, progress, and passed / failed / skipped counts; excluded requests are not counted as skipped
 - Use Stop to cancel the active request, retry waits, and inter-request delays
 - Rerun failed requests only from the runner summary
+- A request with tests passes or fails by its test results; a request without tests fails on HTTP 400 or higher
 - Runner results are written to history only when each request has Save to history enabled
 - History supports grouping, filtering, pinning, and retention via `tessra.historyMaxItems` (pinned entries are preserved)
 
@@ -138,7 +139,7 @@ Body: {"env":"{{envName}}"}
 - Hash/encode helpers accept string/number/boolean/bigint/null/undefined; pass `JSON.stringify(...)` for objects
 - Example: `pm.environment.set("signature", pm.crypto.hmacSha256(pm.environment.get("payload") || "", pm.environment.get("secret") || ""));`
 - Insertable examples and Open Guide are available from the Scripts tab
-- Imported scripts stay disabled until you explicitly trust them in the request tab
+- Imported scripts stay disabled until you explicitly trust them in the request tab. If scripts are enabled but not trusted, sending asks for confirmation and defaults to Cancel
 - Script variable changes apply to the starting environment; concurrent edits to the same key are kept with a warning. Profile changes cancel active work.
 - Scripts do not receive host objects/functions. The VM is not an OS sandbox: run only scripts you understand and trust.
 - Script timeout is controlled by `tessra.scriptTimeoutMs`
@@ -160,7 +161,7 @@ Body: {"env":"{{envName}}"}
 
 ## Import and export
 
-- Import cURL and Copy as cURL
+- Import cURL (including `--json` and Bash `$'…'`) and Copy as cURL
 - Import OpenAPI; path parameters such as `{userId}` become `{{userId}}`
 - Import Tessra collections
 - Import / export Postman collections and environments

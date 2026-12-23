@@ -119,7 +119,8 @@ describe('Collection tree mutations', () => {
   }
 
   for (const operation of ['rename', 'delete', 'createFolder', 'duplicate', 'saveAs'] as const) {
-    it(`preserves both copies when ${operation} selects a collection imported twice from the same Postman file`, async () => {
+    // delete는 트리에 표시한 노드만 특정할 수 있다. 표시된 중복 항목의 삭제는 concurrentWindows.test.ts에서 확인한다.
+    it(`preserves both copies when ${operation} receives an unrendered node from a collection imported twice`, async () => {
       const imported = repeatedPostmanCollections();
       storage.saveCollections([...imported, initial]);
       const before = storage.getCollections();

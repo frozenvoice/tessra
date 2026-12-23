@@ -132,6 +132,28 @@ describe('WebSocketManager keepalive', () => {
     assert.strictEqual(normalizeWebSocketKeepAliveMessage('  hello  '), 'hello');
   });
 
+  it('메시지 한 건의 전송 실패는 살아 있는 연결 상태를 바꾸지 않고 로그로 알린다', () => {
+    const { manager, service, posted } = createManager();
+    manager.connect(connectMessage({ webSocketKeepAliveEnabled: false }));
+    service.connections[0].emit('open');
+    service.connections[0].sendText = () => { throw new Error('payload too large'); };
+    manager.send({ type: MessageType.WebSocketSend, tabId: 'tab_1', message: 'hello' });
+    assert.deepStrictEqual(posted.filter((message) => message.type === MessageType.WebSocketStatus && message.status === 'error'), []);
+    assert.ok(posted.some((message) => message.type === MessageType.WebSocketMessage && String(message.data).includes('payload too large')));
+    assert.deepStrictEqual(service.connections[0].closed, []);
+  });
+
+  it('keepalive 전송 실패는 keepalive만 멈추고 연결은 유지한다', () => {
+    const { manager, service, posted, timers } = createManager();
+    manager.connect(connectMessage());
+    service.connections[0].emit('open');
+    service.connections[0].sendPing = () => { throw new Error('ping failed'); };
+    timers.timers[0].callback();
+    assert.strictEqual(timers.timers[0].cleared, true);
+    assert.ok(!posted.some((message) => message.type === MessageType.WebSocketStatus && message.status === 'error'));
+    assert.ok(posted.some((message) => String(message.data).includes('ping failed')));
+  });
+
   it('starts a protocol-level keepalive after open and resolves variables in the ping payload', () => {
     const { manager, service, posted, timers } = createManager();
 

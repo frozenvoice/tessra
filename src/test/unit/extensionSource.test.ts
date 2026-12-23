@@ -107,8 +107,8 @@ describe('extension source', () => {
     assert.match(source, /if \(inspected\.workspaceValue === 'glossy'\) \{/);
     assert.match(source, /config\.update\('requestPanelTheme', 'default', vscode\.ConfigurationTarget\.Workspace\)/);
     assert.match(source, /const requestPanelThemeChanged = event\.affectsConfiguration\('tessra\.requestPanelTheme'\);/);
-    assert.match(source, /if \(!displayLanguageChanged && !requestPanelThemeChanged && !workspaceProfileChanged\) \{ return; \}/);
-    assert.match(source, /if \(displayLanguageChanged \|\| requestPanelThemeChanged\) \{[\s\S]*RequestPanel\.refreshCurrentPanel\(\);/);
+    assert.match(source, /if \(!displayLanguageChanged && !requestPanelThemeChanged && !insecureCertificatesChanged && !workspaceProfileChanged\) \{ return; \}/);
+    assert.match(source, /if \(displayLanguageChanged \|\| requestPanelThemeChanged \|\| insecureCertificatesChanged\) \{[\s\S]*RequestPanel\.refreshCurrentPanel\(\);/);
     assert.match(source, /event\.affectsConfiguration\('tessra\.workspaceProfile'\)/);
     assert.match(source, /refreshWorkspaceScopedState\(\{ reloadPanel: true \}\);/);
     assert.match(source, /RequestPanel\.reloadCurrentPanelForStorageChange\(\)/);

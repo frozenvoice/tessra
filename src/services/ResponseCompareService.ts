@@ -1,6 +1,8 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { JsonNumber, parseJsonLossless, stringifyJsonLossless } from './losslessJson';
+import { xmlTokenize } from './xmlTokenizer';
 
 export type CompareMode = 'raw' | 'normalized' | 'pretty';
 
@@ -446,7 +448,8 @@ export class ResponseCompareService {
     options: CompareSettings
   ): { rendered: string; parsed?: unknown } {
     try {
-      const parsed = JSON.parse(body);
+      // Pretty는 원문 표기를, Normalized는 값이 실제로 다른 숫자만 구분한다.
+      const parsed = parseJsonLossless(body, { onlyInexact: options.mode === 'normalized' });
       const ignorePatterns = options.ignoreJsonPaths.map((pattern) => this.parseJsonIgnorePattern(pattern));
       const normalizedValue = this.normalizeJsonValue(parsed, [], ignorePatterns);
       const jsonStyle = snapshot.jsonFormatStyle === 'compact' ? 'compact' : 'pretty';
@@ -455,10 +458,10 @@ export class ResponseCompareService {
         parsed: normalizedValue,
         rendered: options.mode === 'pretty'
           ? (jsonStyle === 'compact'
-            ? JSON.stringify(normalizedValue)
-            : JSON.stringify(normalizedValue, null, indent))
+            ? stringifyJsonLossless(normalizedValue)
+            : stringifyJsonLossless(normalizedValue, indent))
           : options.mode === 'normalized'
-            ? JSON.stringify(normalizedValue)
+            ? stringifyJsonLossless(normalizedValue)
             : body,
       };
     } catch {
@@ -481,7 +484,7 @@ export class ResponseCompareService {
       return normalizedItems;
     }
 
-    if (value && typeof value === 'object') {
+    if (value && typeof value === 'object' && !(value instanceof JsonNumber)) {
       const entries = Object.entries(value as Record<string, unknown>)
         .filter(([key]) => !this.shouldIgnoreJsonPath([...pathSegments, key], ignorePatterns))
         .sort(([leftKey], [rightKey]) => leftKey.localeCompare(rightKey))
@@ -523,7 +526,7 @@ export class ResponseCompareService {
     if (mode === 'raw') { return xml; }
 
     const normalized = xml.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    const tokens = this.xmlTokenize(normalized);
+    const tokens = xmlTokenize(normalized);
     const canonicalTokens = tokens.map((token) => {
       if (token.type === 'text') {
         return { ...token, value: token.value.replace(/\s+/g, ' ').trim() };
@@ -552,41 +555,6 @@ export class ResponseCompareService {
     }
 
     return this.xmlBuildPretty(canonicalTokens, indent);
-  }
-
-  private static xmlTokenize(xml: string): Array<{ type: string; value: string }> {
-    const tokens: Array<{ type: string; value: string }> = [];
-    const tokenPattern = /(<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\/[^>]+>|<[^>]+\/\s*>|<[^>]+>)/g;
-    let lastIndex = 0;
-    let match: RegExpExecArray | null;
-
-    while ((match = tokenPattern.exec(xml)) !== null) {
-      if (match.index > lastIndex) {
-        const text = xml.substring(lastIndex, match.index).trim();
-        if (text) {
-          tokens.push({ type: 'text', value: text });
-        }
-      }
-
-      const tag = match[1];
-      if (tag.startsWith('<?')) { tokens.push({ type: 'decl', value: tag }); }
-      else if (tag.startsWith('<!--')) { tokens.push({ type: 'comment', value: tag }); }
-      else if (tag.startsWith('<![CDATA[')) { tokens.push({ type: 'cdata', value: tag }); }
-      else if (tag.startsWith('</')) { tokens.push({ type: 'close', value: tag }); }
-      else if (/\/\s*>$/.test(tag)) { tokens.push({ type: 'self', value: tag }); }
-      else { tokens.push({ type: 'open', value: tag }); }
-
-      lastIndex = tokenPattern.lastIndex;
-    }
-
-    if (lastIndex < xml.length) {
-      const tail = xml.substring(lastIndex).trim();
-      if (tail) {
-        tokens.push({ type: 'text', value: tail });
-      }
-    }
-
-    return tokens;
   }
 
   private static xmlBuildPretty(tokens: Array<{ type: string; value: string }>, indent: string): string {
@@ -829,6 +797,7 @@ export class ResponseCompareService {
 
   private static deepEqual(left: unknown, right: unknown): boolean {
     if (left === right) { return true; }
+    if (left instanceof JsonNumber && right instanceof JsonNumber) { return left.raw === right.raw; }
     if (Array.isArray(left) && Array.isArray(right)) {
       if (left.length !== right.length) { return false; }
       return left.every((value, index) => this.deepEqual(value, right[index]));
@@ -846,7 +815,7 @@ export class ResponseCompareService {
   }
 
   private static isPlainObject(value: unknown): value is Record<string, unknown> {
-    return !!value && typeof value === 'object' && !Array.isArray(value);
+    return !!value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof JsonNumber);
   }
 
   private static normalizeStringList(value: string[] | undefined, fallback: string[]): string[] {

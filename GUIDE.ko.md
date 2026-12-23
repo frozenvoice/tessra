@@ -66,6 +66,7 @@ Body: {"env":"{{envName}}"}
 - 러너는 활성 요청, 진행 상태, passed / failed / skipped 요약을 보여주며, 실행 전 제외한 요청은 skipped로 세지 않습니다.
 - Stop으로 활성 요청, retry 대기, 요청 간 delay를 취소할 수 있습니다.
 - 러너 요약에서 실패한 요청만 다시 실행할 수 있습니다.
+- 테스트가 있는 요청은 테스트 결과로 성공 여부를 판정하고, 테스트가 없으면 HTTP 400 이상을 실패로 봅니다.
 - 각 요청의 Save to history가 켜져 있을 때만 러너 결과가 히스토리에 저장됩니다.
 - 히스토리는 그룹핑, 필터, pin, `tessra.historyMaxItems` 보존(고정 항목 유지)을 지원합니다.
 
@@ -138,7 +139,7 @@ Body: {"env":"{{envName}}"}
 - hash/encode 입력은 string/number/boolean/bigint/null/undefined; 객체는 `JSON.stringify(...)`를 사용합니다.
 - 예: `pm.environment.set("signature", pm.crypto.hmacSha256(pm.environment.get("payload") || "", pm.environment.get("secret") || ""));`
 - Scripts 탭에서 예제 삽입과 Open Guide를 사용할 수 있습니다.
-- 가져온 스크립트는 요청 탭에서 신뢰하기 전까지 비활성입니다.
+- 가져온 스크립트는 요청 탭에서 신뢰하기 전까지 비활성입니다. 스크립트를 켰지만 신뢰하지 않은 요청을 보내면 확인 창이 뜨며 기본 선택은 취소입니다.
 - 스크립트 변수 변경은 시작 환경에만 적용하며, 같은 키의 동시 편집은 보존하고 경고합니다. 프로필 변경은 진행 중 실행을 취소합니다.
 - 스크립트에 호스트 객체·함수를 전달하지 않습니다. VM은 OS 샌드박스가 아니므로 내용을 이해하고 신뢰하는 스크립트만 실행하세요.
 - 스크립트 timeout은 `tessra.scriptTimeoutMs`로 설정합니다.
@@ -160,7 +161,7 @@ Body: {"env":"{{envName}}"}
 
 ## Import / Export
 
-- cURL import와 Copy as cURL
+- cURL import(`--json`, Bash `$'…'` 포함)와 Copy as cURL
 - OpenAPI import; `{userId}` 같은 path parameter는 `{{userId}}`로 가져옵니다.
 - Tessra collection import
 - Postman collection / environment import·export

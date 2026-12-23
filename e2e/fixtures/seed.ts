@@ -68,7 +68,15 @@ export function seedTessraStorage(options: SeedOptions): string {
     {
       id: 'col-e2e-basics',
       name: 'E2E Basics',
-      items: runnerRequests.slice(0, 2),
+      items: [
+        ...runnerRequests.slice(0, 2),
+        // 가져온 뒤 아직 신뢰하지 않은 스크립트를 가진 요청
+        httpRequest('req-untrusted', 'GET Untrusted Scripts', 'GET', '{{baseUrl}}/users', {
+          scripts: { preRequest: '', test: "pm.test('trusted script ran', () => pm.expect(true).to.equal(true));" },
+          scriptsTrusted: false,
+          disableScripts: false,
+        }),
+      ],
     },
     {
       id: 'col-e2e-runner',

@@ -24,6 +24,8 @@ describe('package localization files', () => {
   it('uses Tessra settings keys with localized enum item labels', () => {
     const manifest = readPackageManifest();
     const properties = manifest.contributes.configuration.properties;
+    // 저장소에 포함된 워크스페이스 설정이 인증서 검증을 끄지 못하게 한다.
+    assert.strictEqual(properties['tessra.allowInsecureCertificates'].scope, 'machine');
 
     assert.ok(properties['tessra.displayLanguage']);
     assert.ok(properties['tessra.requestPanelTheme']);

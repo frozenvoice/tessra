@@ -6,7 +6,7 @@ import { EventEmitter } from 'events';
 import type { RequestOptions as HttpsRequestOptions } from 'https';
 import { HttpService, HttpSendOptions } from '../../services/HttpService';
 import { AuthService } from '../../services/AuthService';
-import type { KeyValue } from '../../models/types';
+import type { HttpMethod, KeyValue } from '../../models/types';
 
 describe('HttpService credential redirect boundary', () => {
   for (const key of ['X-Secret', 'Ocp-Apim-Subscription-Key']) {
@@ -397,6 +397,82 @@ describe('HttpService', () => {
       const echo = JSON.parse(res.body);
       assert.strictEqual(echo.method, 'GET');
       assert.strictEqual(echo.body, '');
+    });
+  });
+
+  describe('요청 본문과 헤더의 실제 전송 바이트', () => {
+    // 서버 파서가 정규화하기 전의 원문을 확인하기 위해 소켓으로 직접 받는다.
+    async function capture(method: HttpMethod, headers: KeyValue[], body: string | Buffer, urlPrefix = 'http://'): Promise<string> {
+      let raw = '';
+      const server = net.createServer((socket) => {
+        socket.on('data', (chunk) => {
+          raw += chunk.toString('utf8');
+          setTimeout(() => { if (!socket.destroyed) { socket.end('HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'); } }, 30);
+        });
+        socket.on('error', () => undefined);
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      try {
+        await new HttpService().send(method, `${urlPrefix}127.0.0.1:${(server.address() as net.AddressInfo).port}/x`, headers, body, { timeoutSec: 3 }).promise;
+        return raw;
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    }
+
+    for (const method of ['GET', 'DELETE', 'OPTIONS', 'POST'] as const) {
+      it(`${method} 본문을 Content-Length와 함께 보낸다`, async () => {
+        const raw = await capture(method, [{ key: 'content-length', value: '1', enabled: true }], '{"이름":1}');
+        assert.match(raw, /\r\nContent-Length: 12\r\n/i);
+        assert.strictEqual(raw.match(/content-length/gi)?.length, 1);
+        assert.doesNotMatch(raw, /transfer-encoding/i);
+        assert.ok(raw.endsWith('\r\n\r\n{"이름":1}'));
+      });
+    }
+
+    it('HEAD는 본문을 보내지 않고, 사용자가 지정한 chunked 전송은 유지한다', async () => {
+      assert.ok((await capture('HEAD', [], 'hidden')).endsWith('\r\n\r\n'));
+      const chunked = await capture('POST', [{ key: 'Transfer-Encoding', value: 'chunked', enabled: true }], 'data');
+      assert.match(chunked, /transfer-encoding: chunked/i);
+      assert.doesNotMatch(chunked, /content-length/i);
+      assert.ok(chunked.includes('\r\n4\r\ndata\r\n0\r\n'));
+    });
+
+    it('같은 이름 헤더를 모두 보내되 단일 값 헤더는 마지막 값만 보낸다', async () => {
+      const raw = await capture('GET', [
+        { key: 'X-Tag', value: 'one', enabled: true },
+        { key: 'x-tag', value: 'two', enabled: true },
+        { key: 'X-Tag', value: 'off', enabled: false },
+        { key: 'Content-Type', value: 'text/plain', enabled: true },
+        { key: 'content-type', value: 'application/json', enabled: true },
+      ], '');
+      assert.deepStrictEqual(raw.match(/^x-tag: .*$/gim), ['X-Tag: one', 'X-Tag: two']);
+      assert.deepStrictEqual(raw.match(/^content-type: .*$/gim), ['content-type: application/json']);
+    });
+
+    it('URL의 user:pass@를 Basic 인증으로 보내고 직접 지정한 Authorization을 우선한다', async () => {
+      const expected = Buffer.from('al ice:p@ss').toString('base64');
+      assert.ok((await capture('GET', [], '', 'http://al%20ice:p%40ss@')).includes(`Authorization: Basic ${expected}\r\n`));
+      const explicit = await capture('GET', [{ key: 'authorization', value: 'Bearer t', enabled: true }], '', 'http://a:b@');
+      assert.deepStrictEqual(explicit.match(/^authorization: .*$/gim), ['authorization: Bearer t']);
+    });
+
+    it('URL 인증 정보를 교차 origin 리다이렉트로 넘기지 않는다', async () => {
+      const seen: Array<string | undefined> = [];
+      const target = http.createServer((req, res) => { seen.push(req.headers.authorization); res.end('ok'); });
+      await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve));
+      const source = http.createServer((req, res) => {
+        seen.push(req.headers.authorization);
+        res.writeHead(302, { Location: `http://127.0.0.1:${(target.address() as net.AddressInfo).port}/` });
+        res.end();
+      });
+      await new Promise<void>((resolve) => source.listen(0, '127.0.0.1', resolve));
+      try {
+        await new HttpService().send('GET', `http://a:b@127.0.0.1:${(source.address() as net.AddressInfo).port}/`, [], '', { followRedirects: true, timeoutSec: 3 }).promise;
+        assert.deepStrictEqual(seen, [`Basic ${Buffer.from('a:b').toString('base64')}`, undefined]);
+      } finally {
+        await Promise.all([source, target].map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
+      }
     });
   });
 

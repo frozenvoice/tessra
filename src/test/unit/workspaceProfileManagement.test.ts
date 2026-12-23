@@ -78,6 +78,50 @@ describe('Phase 4-2 Workspace profile rename & delete', () => {
     assert.ok(!storage.listProfiles().includes('alpha'));
   });
 
+  it('keeps work under the old name inside the renamed profile until the setting changes', () => {
+    let activeProfile = 'alpha';
+    const { StorageService } = loadStorageServiceWithProfile(() => activeProfile);
+    const storage = new StorageService({ globalStorageUri: { fsPath: tmpRoot } } as never);
+    const scope = storage.getVariableScope(null, 'alpha');
+    const renamed = storage.renameWorkspaceProfile('alpha', 'beta');
+
+    // 설정이 아직 옛 이름을 가리키는 짧은 구간과, 바뀐 뒤 옛 이름으로 끝나는 저장을 모두 확인한다.
+    storage.saveCollections([{ id: 'c', name: 'Between', items: [] }]);
+    assert.strictEqual(storage.getWorkspaceProfileId('alpha'), scope.profileId);
+    activeProfile = 'beta';
+    storage.saveTabStateForProfile('alpha', [], 0);
+    assert.deepStrictEqual(storage.getScopedVariables(scope), []);
+    assert.deepStrictEqual(storage.getCollections().map(c => c.name), ['Between']);
+    assert.deepStrictEqual(storage.getTabState()?.tabs, []);
+    assert.strictEqual(fs.existsSync(renamed.oldPath), false);
+    assert.deepStrictEqual(storage.listProfiles(), ['default', 'beta']);
+
+    // 나중에 같은 옛 이름으로 만든 새 프로필은 이름을 바꾼 프로필과 분리되어야 한다.
+    activeProfile = 'alpha';
+    assert.deepStrictEqual(storage.getCollections(), []);
+    assert.notStrictEqual(storage.getWorkspaceProfileId('alpha'), scope.profileId);
+    storage.saveTabStateForProfile('alpha', [], 0);
+    assert.deepStrictEqual(storage.listProfiles(), ['default', 'alpha', 'beta']);
+  });
+
+  it('follows consecutive renames and can rename back to the original name', () => {
+    let activeProfile = 'alpha';
+    const { StorageService } = loadStorageServiceWithProfile(() => activeProfile);
+    const storage = new StorageService({ globalStorageUri: { fsPath: tmpRoot } } as never);
+    storage.saveCollections([{ id: 'c', name: 'Mine', items: [] }]);
+    storage.renameWorkspaceProfile('alpha', 'beta');
+    activeProfile = 'beta';
+    storage.renameWorkspaceProfile('beta', 'gamma');
+    activeProfile = 'gamma';
+    storage.saveTabStateForProfile('alpha', [], 0);
+    assert.deepStrictEqual(storage.listProfiles(), ['default', 'gamma']);
+    storage.renameWorkspaceProfile('gamma', 'alpha');
+    activeProfile = 'alpha';
+    assert.deepStrictEqual(storage.getCollections().map(c => c.name), ['Mine']);
+    storage.saveTabStateForProfile('gamma', [], 0);
+    assert.deepStrictEqual(storage.listProfiles(), ['default', 'alpha']);
+  });
+
   it('refuses renaming default or colliding with existing profile names', () => {
     const { StorageService } = loadStorageServiceWithProfile(() => 'alpha');
     const storage = new StorageService({ globalStorageUri: { fsPath: tmpRoot } } as never);

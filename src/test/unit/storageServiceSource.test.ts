@@ -68,7 +68,7 @@ describe('storage service source', () => {
     assert.match(source, /private backupCorruptJson\(filePath: string\): string \| null/);
     assert.match(source, /fs\.copyFileSync\(filePath, backupPath, fs\.constants\.COPYFILE_EXCL\)/);
     assert.match(source, /warn\.storageJsonCorrupt/);
-    assert.match(source, /private writeJsonFile\(filePath: string, data: unknown\): void/);
+    assert.match(source, /private writeJsonFile\(filePath: string, data: unknown, source: unknown = data\): void/);
     assert.match(source, /const tempPath = path\.join\(/);
     assert.match(source, /fs\.writeFileSync\(tempPath,/);
     assert.match(source, /fs\.renameSync\(tempPath, filePath\)/);

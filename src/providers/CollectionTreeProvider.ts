@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { StorageService } from '../services/StorageService';
+import { requestContentFingerprint, StorageService } from '../services/StorageService';
 import { Collection, CollectionItem, Request, RequestBodyType, RequestSettings } from '../models/types';
 import { LocalizationService } from '../services/LocalizationService';
 import { buildRequestTreeDescription, buildRequestTreeTooltip, getRequestMethodIcon } from './requestTreeVisuals';
@@ -30,6 +30,12 @@ interface SaveTarget {
   targetType: 'collection' | 'folder';
 }
 
+// 트리에 표시한 항목의 원래 위치. 저장 ID가 중복돼도 사용자가 고른 항목을 특정하는 데 사용한다.
+interface NodeOrigin {
+  root: Collection;
+  rootIndex: number;
+}
+
 // 컬렉션 TreeView 프로바이더 (드래그앤드롭 지원)
 export class CollectionTreeProvider
   implements vscode.TreeDataProvider<CollectionNode>, vscode.TreeDragAndDropController<CollectionNode>
@@ -48,6 +54,10 @@ export class CollectionTreeProvider
     this._filterText = value;
     this.refresh();
   }
+
+  private readonly nodeOrigins = new WeakMap<Collection | CollectionItem, NodeOrigin>();
+  // 요청을 열거나 저장한 시점의 내용. 다른 창이 그 뒤에 저장했는지 확인한다.
+  private readonly openedRequests = new Map<string, string>();
 
   constructor(private storage: StorageService) {}
 
@@ -112,6 +122,7 @@ export class CollectionTreeProvider
 
     if (!node) {
       const collections = this.storage.getCollections();
+      collections.forEach((root, rootIndex) => this.nodeOrigins.set(root, { root, rootIndex }));
       if (!this.hasActiveFilter(filter)) {
         return collections.map((c) => ({ kind: 'collection' as const, collection: c }));
       }
@@ -131,6 +142,9 @@ export class CollectionTreeProvider
       items = node.item.children ?? [];
       collectionId = node.collectionId;
     }
+
+    const origin = this.nodeOrigins.get(node.kind === 'collection' ? node.collection : node.item);
+    if (origin) { items.forEach((child) => this.nodeOrigins.set(child, origin)); }
 
     // 필터 활성 시 매칭 항목만
     if (this.hasActiveFilter(filter)) {
@@ -422,10 +436,11 @@ export class CollectionTreeProvider
       webSocketKeepAliveMessage?: RequestSettings['webSocketKeepAliveMessage'];
     }
   ): Promise<{ requestId: string; name: string } | null> {
-    const collections = this.storage.getCollections();
-
-    // 기존 요청 덮어쓰기
-    if (requestData.requestId) {
+    // 기존 요청 덮어쓰기. 질문이 열린 동안에도 파일이 바뀔 수 있으므로 저장 직전에 다시 읽는다.
+    let acknowledged: string | undefined;
+    while (requestData.requestId) {
+      const collections = this.storage.getCollections();
+      const profileId = this.storage.getWorkspaceProfileId();
       const matches = this.findItemsByRequestId(collections, requestData.requestId);
       if (matches.length > 1) {
         vscode.window.showWarningMessage(LocalizationService.t('collection.ambiguousIdentity'));
@@ -437,41 +452,57 @@ export class CollectionTreeProvider
         return null;
       }
       const existing = match?.item;
-      if (existing?.request) {
-        existing.request.name = existing.name;
-        existing.request.requestType = requestData.requestType;
-        existing.request.method = requestData.method as any;
-        existing.request.url = requestData.url;
-        existing.request.headers = requestData.headers ?? [];
-          existing.request.params = requestData.params ?? [];
-          existing.request.pathVariableOverrides = requestData.pathVariableOverrides ?? [];
-          existing.request.body = requestData.body ?? '';
-          existing.request.bodyType = requestData.bodyType;
-          existing.request.formData = requestData.formData ?? [];
-          existing.request.binaryFilePath = requestData.binaryFilePath ?? '';
-          existing.request.auth = requestData.auth ?? { type: 'none' };
-          existing.request.scripts = requestData.scripts ?? { preRequest: '', test: '' };
-          existing.request.timeout = requestData.timeout ?? 0;
-          existing.request.followRedirects = requestData.followRedirects === true;
-          existing.request.saveToHistory = requestData.saveToHistory !== false;
-          existing.request.tlsValidation = requestData.tlsValidation ?? 'default';
-          existing.request.maxResponseSizeKb = requestData.maxResponseSizeKb ?? 0;
-          existing.request.retryCount = requestData.retryCount ?? 0;
-          existing.request.retryDelayMs = requestData.retryDelayMs ?? 0;
-          existing.request.stopAfterHeaders = requestData.stopAfterHeaders === true;
-          existing.request.skipDefaultHeaders = requestData.skipDefaultHeaders === true;
-          existing.request.disableScripts = requestData.disableScripts === true;
-          existing.request.scriptsTrusted = requestData.scriptsTrusted !== false;
-          existing.request.webSocketKeepAliveEnabled = requestData.webSocketKeepAliveEnabled === true;
-          existing.request.webSocketKeepAliveIntervalSeconds = requestData.webSocketKeepAliveIntervalSeconds ?? 30;
-          existing.request.webSocketKeepAliveMessage = requestData.webSocketKeepAliveMessage ?? 'ping';
-          this.storage.saveCollections(collections);
-          this.refresh();
-        return { requestId: existing.request.id, name: existing.name };
+      if (!existing?.request) { break; }
+      const opened = this.openedRequests.get(this.openedRequestKey(requestData.requestId));
+      const stored = requestContentFingerprint(existing.request);
+      if (opened !== undefined && stored !== opened && stored !== acknowledged
+        && stored !== requestContentFingerprint(requestData as Partial<Request>)) {
+        const overwrite = LocalizationService.t('action.overwrite');
+        const saveAsNew = LocalizationService.t('action.saveAsNew');
+        const choice = await vscode.window.showWarningMessage(
+          LocalizationService.t('warn.requestChangedElsewhere', { name: existing.name }), { modal: true }, overwrite, saveAsNew
+        );
+        if (this.storage.getWorkspaceProfileId() !== profileId) { return null; }
+        if (choice === saveAsNew) { break; }
+        if (choice !== overwrite) { return null; }
+        acknowledged = stored;
+        continue;
       }
+      existing.request.name = existing.name;
+      existing.request.requestType = requestData.requestType;
+      existing.request.method = requestData.method as any;
+      existing.request.url = requestData.url;
+      existing.request.headers = requestData.headers ?? [];
+      existing.request.params = requestData.params ?? [];
+      existing.request.pathVariableOverrides = requestData.pathVariableOverrides ?? [];
+      existing.request.body = requestData.body ?? '';
+      existing.request.bodyType = requestData.bodyType;
+      existing.request.formData = requestData.formData ?? [];
+      existing.request.binaryFilePath = requestData.binaryFilePath ?? '';
+      existing.request.auth = requestData.auth ?? { type: 'none' };
+      existing.request.scripts = requestData.scripts ?? { preRequest: '', test: '' };
+      existing.request.timeout = requestData.timeout ?? 0;
+      existing.request.followRedirects = requestData.followRedirects === true;
+      existing.request.saveToHistory = requestData.saveToHistory !== false;
+      existing.request.tlsValidation = requestData.tlsValidation ?? 'default';
+      existing.request.maxResponseSizeKb = requestData.maxResponseSizeKb ?? 0;
+      existing.request.retryCount = requestData.retryCount ?? 0;
+      existing.request.retryDelayMs = requestData.retryDelayMs ?? 0;
+      existing.request.stopAfterHeaders = requestData.stopAfterHeaders === true;
+      existing.request.skipDefaultHeaders = requestData.skipDefaultHeaders === true;
+      existing.request.disableScripts = requestData.disableScripts === true;
+      existing.request.scriptsTrusted = requestData.scriptsTrusted !== false;
+      existing.request.webSocketKeepAliveEnabled = requestData.webSocketKeepAliveEnabled === true;
+      existing.request.webSocketKeepAliveIntervalSeconds = requestData.webSocketKeepAliveIntervalSeconds ?? 30;
+      existing.request.webSocketKeepAliveMessage = requestData.webSocketKeepAliveMessage ?? 'ping';
+      this.storage.saveCollections(collections);
+      this.rememberOpenedRequest(existing.request.id);
+      this.refresh();
+      return { requestId: existing.request.id, name: existing.name };
     }
 
     // 새로 저장
+    const collections = this.storage.getCollections();
     if (collections.length === 0) {
       vscode.window.showWarningMessage(LocalizationService.t('collection.noneYet'));
       return null;
@@ -484,8 +515,8 @@ export class CollectionTreeProvider
 
     const name = await vscode.window.showInputBox({
       prompt: LocalizationService.t('collection.saveName.prompt'),
-      placeHolder: requestData.method + ' ' + requestData.url,
-      value: requestData.method + ' ' + this.extractPath(requestData.url),
+      placeHolder: `${requestData.method} ${requestData.url}`.trim(),
+      value: `${requestData.method} ${this.extractPath(requestData.url)}`.trim(),
     });
     if (!name) { return null; }
 
@@ -527,7 +558,22 @@ export class CollectionTreeProvider
     };
 
     if (!this.appendToSelectedTarget(profileId, selected, newItem)) { return null; }
+    this.rememberOpenedRequest(newRequestId);
     return { requestId: newRequestId, name };
+  }
+
+  private openedRequestKey(requestId: string): string {
+    return JSON.stringify([this.storage.getWorkspaceProfileId(), requestId]);
+  }
+
+  /** 편집기에 연 내용을 기준으로 기록한다. 저장 직후나 탭 복원처럼 생략하면 기본값이 채워진 현재 저장본을 기준으로 삼는다. */
+  rememberOpenedRequest(requestId: string, loaded?: Request): void {
+    const request = loaded ?? this.findItemsByRequestId(this.storage.getCollections(), requestId)[0]?.item.request;
+    if (request) { this.openedRequests.set(this.openedRequestKey(requestId), requestContentFingerprint(request)); }
+  }
+
+  hasOpenedRequest(requestId: string): boolean {
+    return this.openedRequests.has(this.openedRequestKey(requestId));
   }
 
   // request.id로 CollectionItem 검색
@@ -584,7 +630,8 @@ export class CollectionTreeProvider
 
     const collections = this.storage.getCollections();
     if (node.kind === 'collection') {
-      const owner = this.findUniqueCollection(collections, node.collection.id);
+      const owner = this.findUniqueCollection(collections, node.collection.id)
+        ?? this.locateRenderedRoot(collections, node.collection);
       if (!owner) {
         vscode.window.showWarningMessage(LocalizationService.t('collection.targetChanged'));
         return;
@@ -592,11 +639,12 @@ export class CollectionTreeProvider
       collections.splice(collections.indexOf(owner), 1);
     } else {
       const owner = this.findUniqueCollection(collections, node.collectionId);
-      if (!owner || !this.findInItems(owner.items, node.item.id)) {
+      if (owner && this.findInItems(owner.items, node.item.id)) {
+        this.removeAndReturn(owner.items, node.item.id);
+      } else if (!this.removeRenderedItem(collections, node.item)) {
         vscode.window.showWarningMessage(LocalizationService.t('collection.targetChanged'));
         return;
       }
-      this.removeAndReturn(owner.items, node.item.id);
     }
     this.storage.saveCollections(collections);
     this.refresh();
@@ -710,6 +758,34 @@ export class CollectionTreeProvider
   }
 
   // --- 유틸리티 ---
+
+  /**
+   * 중복 ID 저장소에서 삭제할 컬렉션을 트리에 표시한 순서와 전체 내용으로 특정한다.
+   * 표시 뒤에 내용이 바뀌었거나 후보가 여럿이면 undefined를 반환해 삭제를 거부한다.
+   */
+  private locateRenderedRoot(collections: Collection[], rendered: Collection | CollectionItem): Collection | undefined {
+    const origin = this.nodeOrigins.get(rendered);
+    if (!origin) { return undefined; }
+    const expected = JSON.stringify(origin.root);
+    const matches = (collection: Collection | undefined) => collection !== undefined && JSON.stringify(collection) === expected;
+    if (matches(collections[origin.rootIndex])) { return collections[origin.rootIndex]; }
+    const moved = collections.filter(matches);
+    return moved.length === 1 ? moved[0] : undefined;
+  }
+
+  private removeRenderedItem(collections: Collection[], rendered: CollectionItem): boolean {
+    const root = this.locateRenderedRoot(collections, rendered);
+    if (!root) { return false; }
+    // 내용이 같은 두 트리를 나란히 내려가며 표시된 객체와 같은 위치의 항목을 찾는다.
+    const pending = [{ shown: this.nodeOrigins.get(rendered)!.root.items, current: root.items }];
+    while (pending.length > 0) {
+      const { shown, current } = pending.pop()!;
+      const index = shown.indexOf(rendered);
+      if (index >= 0) { current.splice(index, 1); return true; }
+      shown.forEach((entry, position) => pending.push({ shown: entry.children ?? [], current: current[position].children ?? [] }));
+    }
+    return false;
+  }
 
   private findUniqueCollection(collections: Collection[], collectionId: string): Collection | undefined {
     const matches = collections.filter(collection => collection.id === collectionId);

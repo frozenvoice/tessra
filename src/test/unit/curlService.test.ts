@@ -504,4 +504,200 @@ describe('CurlService', () => {
       assert.deepStrictEqual(parsed.formData?.map(({ key, value, type }) => ({ key, value, type })), original.formData.map(({ key, value, type }) => ({ key, value, type })));
     });
   });
+
+  describe('ANSI-C quoting ($\'…\')', () => {
+    it('Chrome "Copy as cURL (bash)" 출력의 이스케이프를 디코딩한다', () => {
+      const curl = [
+        `curl 'https://api.example.com/items' \\`,
+        `  -H 'content-type: application/json' \\`,
+        `  --data-raw $'{"text":"it\\'s done\\u0021","multi":"a\\\\nb"}\\n' \\`,
+        `  --compressed`,
+      ].join('\n');
+      const result = CurlService.parseWithWarnings(curl);
+      assert.strictEqual(result.request.body, '{"text":"it\'s done!","multi":"a\\nb"}\n');
+      assert.strictEqual(result.request.url, 'https://api.example.com/items');
+      assert.strictEqual(result.request.method, 'POST');
+      assert.strictEqual(result.request.headers.find((h) => h.key === 'Accept-Encoding')?.value, 'gzip, deflate, br');
+      assert.deepStrictEqual(result.warnings, []);
+    });
+
+    // 기대값은 bash 5.2의 printf %s $'…' 바이트 출력으로 확인했다. (서로게이트 쌍은 Chrome 출력의 의도대로 합친다.)
+    const cases: Array<[string, string]> = [
+      ['\\u0021a', '!a'],
+      ['\\u21', '!'],
+      ['\\U0001F600', '\u{1F600}'],
+      ['\\ud83d\\ude00', '\u{1F600}'],
+      ['\\xe2\\x82\\xac', '€'],
+      ['\\342\\202\\254', '€'],
+      ['\\x414', 'A4'],
+      ['\\x{41}', 'A'],
+      ['\\1234', 'S4'],
+      ['\\cA', '\x01'],
+      ['\\a\\b\\e\\E\\f\\v\\t\\r\\?\\"\\\\', '\x07\x08\x1b\x1b\x0c\x0b\t\r?"\\'],
+      ['\\q\\xZ\\uZ', '\\q\\xZ\\uZ'],
+      ['a\\\nb', 'a\\\nb'],
+      ['a\\x00b', 'a'],
+    ];
+    for (const [source, expected] of cases) {
+      it(`$'${JSON.stringify(source).slice(1, -1)}' 디코딩`, () => {
+        assert.strictEqual(CurlService.parse(`curl https://example.com --data-raw $'${source}'`).body, expected);
+      });
+    }
+
+    it('앞뒤 문자열과 이어 붙이고 큰따옴표·작은따옴표 안의 $\'는 그대로 둔다', () => {
+      assert.strictEqual(CurlService.parse(`curl https://example.com -d a=$'\\x41'"b"'c'`).body, 'a=Abc');
+      assert.strictEqual(CurlService.parse(`curl https://example.com -d "cost $'5'"`).body, "cost $'5'");
+      assert.strictEqual(CurlService.parse(`curl https://example.com -d 'cost $' -H 'X-A: 1'`).body, 'cost $');
+      assert.throws(() => CurlService.parse(`curl https://example.com -d $'abc\\'`), /unmatched quote/);
+    });
+  });
+
+  describe('--json', () => {
+    const header = (req: ReturnType<typeof CurlService.parse>, key: string) =>
+      req.headers.filter((h) => h.key.toLowerCase() === key).map((h) => h.value);
+
+    it('데이터를 구분자 없이 이어 붙이고 POST와 JSON 헤더를 기본으로 쓴다', () => {
+      const result = CurlService.parseWithWarnings(`curl --json '{"a":1' --json ',"b":2}' https://example.com/x`);
+      assert.strictEqual(result.request.url, 'https://example.com/x');
+      assert.strictEqual(result.request.method, 'POST');
+      assert.strictEqual(result.request.body, '{"a":1,"b":2}');
+      assert.strictEqual(result.request.bodyType, 'json');
+      assert.deepStrictEqual(header(result.request, 'content-type'), ['application/json']);
+      assert.deepStrictEqual(header(result.request, 'accept'), ['application/json']);
+      assert.deepStrictEqual(result.warnings, []);
+    });
+
+    it('사용자가 지정한 메서드와 헤더를 유지한다', () => {
+      const req = CurlService.parse(
+        `curl https://example.com --json '{}' -X PUT -H 'content-type: application/vnd.api+json' -H 'Accept: text/plain'`
+      );
+      assert.strictEqual(req.method, 'PUT');
+      assert.strictEqual(req.bodyType, 'json');
+      assert.deepStrictEqual(header(req, 'content-type'), ['application/vnd.api+json']);
+      assert.deepStrictEqual(header(req, 'accept'), ['text/plain']);
+    });
+
+    it('-d와 섞이면 curl처럼 -d 앞에만 &를 넣는다', () => {
+      assert.strictEqual(CurlService.parse('curl https://example.com --json 1 -d 2').body, '1&2');
+      assert.strictEqual(CurlService.parse('curl https://example.com -d 1 --json 2').body, '12');
+      assert.strictEqual(CurlService.parse('curl https://example.com --json -1').body, '-1');
+    });
+
+    it('@file은 파일 참조로, 빈 값은 빈 본문으로 가져오고 URL을 바꾸지 않는다', () => {
+      const file = CurlService.parse('curl --json @payload.json https://example.com');
+      assert.strictEqual(file.binaryFilePath, 'payload.json');
+      assert.strictEqual(file.bodyType, 'binary');
+      assert.strictEqual(file.url, 'https://example.com');
+      assert.deepStrictEqual(header(file, 'content-type'), ['application/json']);
+      const empty = CurlService.parse(`curl --json '' https://example.com`);
+      assert.strictEqual(empty.url, 'https://example.com');
+      assert.strictEqual(empty.method, 'POST');
+      assert.strictEqual(empty.body, '');
+    });
+  });
+
+  describe('URL 원문 보존', () => {
+    const sentUrl = (req: ReturnType<typeof CurlService.parse>) =>
+      /'([^']*)'/.exec(CurlService.generate({ ...req, method: 'GET', body: '', headers: [] }))?.[1];
+
+    it('스킴이 없으면 http://를 붙인다', () => {
+      assert.strictEqual(CurlService.parse('curl localhost:3000/api').url, 'http://localhost:3000/api');
+      assert.strictEqual(CurlService.parse('curl example.com/x').url, 'http://example.com/x');
+      assert.strictEqual(CurlService.parse('curl localhost:{{port}}/x').url, 'http://localhost:{{port}}/x');
+      const query = CurlService.parse(`curl 'localhost:3000/api?a=1&b=2'`);
+      assert.strictEqual(query.url, 'http://localhost:3000/api');
+      assert.deepStrictEqual(query.params.map((p) => [p.key, p.value]), [['a', '1'], ['b', '2']]);
+      assert.strictEqual(CurlService.parse('curl wss://example.com/ws').url, 'wss://example.com/ws');
+    });
+
+    it('변수로 시작하는 URL과 URL 속 {{var}}를 그대로 둔다', () => {
+      assert.strictEqual(CurlService.parse('curl {{baseUrl}}/users').url, '{{baseUrl}}/users');
+      const base = CurlService.parse(`curl '{{baseUrl}}/users?page={{page}}'`);
+      assert.strictEqual(base.url, '{{baseUrl}}/users');
+      assert.deepStrictEqual(base.params.map((p) => [p.key, p.value]), [['page', '{{page}}']]);
+      const path = CurlService.parse(`curl 'https://example.com/users/{{userId}}?q=1'`);
+      assert.strictEqual(path.url, 'https://example.com/users/{{userId}}');
+      const get = CurlService.parse(`curl -G 'https://example.com/s' --data-urlencode 'q={{term}} x'`);
+      assert.deepStrictEqual(get.params.map((p) => [p.key, p.value]), [['q', '{{term}} x']]);
+      assert.strictEqual(get.url, 'https://example.com/s');
+    });
+
+    it('쿼리 원문을 다시 인코딩하지 않고 Params에도 보여 준다', () => {
+      for (const url of [
+        'https://example.com/service?wsdl',
+        'https://example.com/s?q=%B0%A1&x=1',
+        'https://example.com/s?q=a+b&t=12:30,5',
+        'https://user:pw@Example.com?a=b:c#frag',
+      ]) {
+        const req = CurlService.parse(`curl '${url}'`);
+        assert.ok(req.params.length > 0, url);
+        assert.strictEqual(sentUrl(req), url);
+      }
+      const parsed = (url: string) => {
+        const req = CurlService.parse(`curl '${url}'`);
+        return [req.url, req.params.map((p) => [p.key, p.value])];
+      };
+      assert.deepStrictEqual(parsed('https://example.com/service?wsdl'), ['https://example.com/service?wsdl', [['wsdl', '']]]);
+      assert.deepStrictEqual(parsed('https://example.com/s?q=a+b'), ['https://example.com/s?q=a+b', [['q', 'a b']]]);
+      assert.deepStrictEqual(parsed('https://example.com/s?q=%B0%A1'), ['https://example.com/s', [['q', '%B0%A1']]]);
+    });
+
+    it('-G는 이미 인코딩된 데이터를 다시 인코딩하지 않는다', () => {
+      const req = CurlService.parse(`curl -G -d 'q=a%20b' -d 'z=1&y' 'https://example.com/p?wsdl'`);
+      assert.strictEqual(sentUrl(req), 'https://example.com/p?wsdl&q=a%20b&z=1&y');
+      assert.deepStrictEqual(req.params.map((p) => [p.key, p.value]), [['wsdl', ''], ['q', 'a b'], ['z', '1'], ['y', '']]);
+    });
+
+    it('요청 이름에는 쿼리를 넣지 않는다', () => {
+      assert.strictEqual(CurlService.parse(`curl 'https://example.com/s?wsdl&token=abc'`).name, 'GET https://example.com/s');
+    });
+  });
+
+  describe('Copy as cURL 왕복', () => {
+    const bodies = [
+      'plain `code` text',
+      '"`quoted`"',
+      '`"a"` `\'b\'` ``c``',
+      'line one `\nline two `\r\nline three',
+      "it's `'x'` and 'y'",
+      '$HOME $(whoami) `id` ${x} $',
+      "$'\\u0021' $' '$'",
+      'back\\slash \\\nnext \\\' \\',
+      '{"re":"^","x":"a^"} ^\nnext ^"',
+      'bang! 한글 😀\ttab',
+    ];
+    for (const body of bodies) {
+      it(`본문 ${JSON.stringify(body)}`, () => {
+        const generated = CurlService.generate({
+          method: 'POST',
+          url: 'https://api.example.com/x',
+          headers: [{ key: 'X-Note', value: "a`'b`\"c", enabled: true }],
+          body,
+          bodyType: 'raw',
+        });
+        const result = CurlService.parseWithWarnings(generated);
+        assert.strictEqual(result.request.body, body);
+        assert.strictEqual(result.request.url, 'https://api.example.com/x');
+        assert.strictEqual(result.request.method, 'POST');
+        assert.deepStrictEqual(result.request.headers.map((h) => [h.key, h.value]), [['X-Note', "a`'b`\"c"]]);
+        assert.deepStrictEqual(result.warnings, []);
+      });
+    }
+
+    it('본문만 백틱·$·^를 담아도 원문과 같다', () => {
+      for (const body of bodies) {
+        const generated = CurlService.generate({ method: 'POST', url: 'https://api.example.com/x', body, bodyType: 'raw' });
+        assert.strictEqual(CurlService.parse(generated).body, body);
+      }
+    });
+
+    it('큰따옴표 안 아포스트로피가 있어도 PowerShell·cmd 줄 연속을 인식한다', () => {
+      const ps = CurlService.parse('curl.exe -H "X-A: don\'t" `\r\n  -d "{`"a`":1}" `\r\n  https://example.com/ps');
+      assert.strictEqual(ps.body, '{"a":1}');
+      assert.strictEqual(ps.url, 'https://example.com/ps');
+      const cmd = CurlService.parse('curl "https://example.com/cmd" ^\r\n  -H "X-A: don\'t" ^\r\n  --data-raw "{^\\^"a^\\^":1}"');
+      assert.strictEqual(cmd.body, '{"a":1}');
+      assert.strictEqual(cmd.url, 'https://example.com/cmd');
+    });
+  });
 });

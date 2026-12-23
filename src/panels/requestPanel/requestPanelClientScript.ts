@@ -18,10 +18,11 @@ export interface RequestPanelClientScriptInput {
   requestPanelTheme: string;
   sessionId?: string;
   profileName?: string;
+  allowInsecureCertificates?: boolean;
 }
 
 export function getRequestPanelClientScript(input: RequestPanelClientScriptInput): string {
-  const { localizedStrings, dateLocale, displayLanguage, requestPanelTheme, sessionId, profileName } = input;
+  const { localizedStrings, dateLocale, displayLanguage, requestPanelTheme, sessionId, profileName, allowInsecureCertificates } = input;
   return /*js*/ `
 const rawVscode = acquireVsCodeApi();
 const WEBVIEW_SESSION_ID = ${JSON.stringify(sessionId || '')};
@@ -41,6 +42,7 @@ let tabIdCounter = 0;
 let requestExecutionSeq = 0;
 let currentEnvName = null;
 let currentWorkspaceProfile = ${JSON.stringify(profileName || 'default')};
+let insecureCertificatesAllowed = ${JSON.stringify(allowInsecureCertificates === true)};
 let activeVarKeys = [];
 let activeVarValues = {};
 let workspaceDefaultHeaders = [];
@@ -64,6 +66,7 @@ var compareSettings = normalizeCompareSettings();
 var activeFormatMenuState = null;
 var splitDragState = null;
 var contentDelegatedEventsBound = false;
+var renderedContentKey = '';
 var webviewDraftRestored = false;
 var initialWebviewDraft = null;
 
@@ -1076,6 +1079,7 @@ function applyLocalizationUpdate(msg) {
   if (typeof msg.requestPanelTheme === 'string' && msg.requestPanelTheme) {
     applyRequestPanelTheme(msg.requestPanelTheme);
   }
+  if (typeof msg.allowInsecureCertificates === 'boolean') insecureCertificatesAllowed = msg.allowInsecureCertificates;
   tabs.forEach(function(tab) {
     if (tab.autoName || isKnownDefaultTabName(tab.name)) {
       tab.name = tr('webview.stage.newRequest');
@@ -1485,7 +1489,7 @@ function closeDirtyConfirmOverlay(restoreFocus) {
   }
 }
 
-function setupDirtyConfirmOverlay(overlay) {
+function setupDirtyConfirmOverlay(overlay, initialAction) {
   var dialog = overlay.querySelector('.dirty-confirm-dialog');
   var message = overlay.querySelector('.dirty-confirm-msg');
   if (dialog) {
@@ -1520,49 +1524,51 @@ function setupDirtyConfirmOverlay(overlay) {
   });
   setTimeout(function() {
     var focusables = getDirtyDialogFocusables(overlay);
-    if (focusables[0]) focusables[0].focus();
+    var initial = initialAction ? overlay.querySelector('[data-action="' + initialAction + '"]') : focusables[0];
+    if (initial) initial.focus();
     else dialog?.focus();
   }, 0);
 }
 
-
-function showDirtyConfirm(tabId) {
-  
-  var old = document.getElementById('dirtyConfirmOverlay');
-  if (old) closeDirtyConfirmOverlay(false);
+function showConfirmOverlay(message, buttons, onAction, initialAction) {
+  closeDirtyConfirmOverlay(false);
   var overlay = document.createElement('div');
   overlay.id = 'dirtyConfirmOverlay';
   overlay.className = 'dirty-confirm-overlay';
   overlay.innerHTML =
     '<div class="dirty-confirm-dialog">' +
-      '<div class="dirty-confirm-msg">' + escapeHtml(tr('webview.unsavedClosePrompt')) + '</div>' +
+      '<div class="dirty-confirm-msg">' + escapeHtml(message) + '</div>' +
       '<div class="dirty-confirm-actions">' +
-        '<button class="dirty-btn dirty-btn-save" data-action="save">' + escapeHtml(tr('webview.save')) + '</button>' +
-        '<button class="dirty-btn dirty-btn-discard" data-action="discard">' + escapeHtml(tr('webview.discard')) + '</button>' +
-        '<button class="dirty-btn dirty-btn-cancel" data-action="cancel">' + escapeHtml(tr('webview.cancel')) + '</button>' +
+        buttons.map(function(button) {
+          return '<button class="dirty-btn dirty-btn-' + button.tone + '" type="button" data-action="' + button.action + '">' + escapeHtml(button.label) + '</button>';
+        }).join('') +
       '</div>' +
-      '</div>';
+    '</div>';
   document.body.appendChild(overlay);
-  setupDirtyConfirmOverlay(overlay);
+  setupDirtyConfirmOverlay(overlay, initialAction);
   overlay.addEventListener('click', function(e) {
-    var actionEl = e.target.closest?.('[data-action]');
-    var action = actionEl?.dataset.action;
+    var action = e.target.closest?.('[data-action]')?.dataset.action;
     if (!action) return;
     closeDirtyConfirmOverlay();
-    if (action === 'save') {
-      
-      var tab = tabs.find(function(t){return t.id === tabId});
-      if (tab && tab.url) {
-        if (tabId === activeTabId) saveActiveTabState();
-        _pendingCloseAfterSave = tabId;
-        vscode.postMessage(buildSaveRequestMessage(tab, tab.requestId || undefined));
-      } else {
-        doCloseTab(tabId);
-      }
-    } else if (action === 'discard') {
-      doCloseTab(tabId);
-    }
-    
+    onAction(action);
+  });
+}
+
+
+function showDirtyConfirm(tabId) {
+  showConfirmOverlay(tr('webview.unsavedClosePrompt'), [
+    { action: 'save', tone: 'save', label: tr('webview.save') },
+    { action: 'discard', tone: 'discard', label: tr('webview.discard') },
+    { action: 'cancel', tone: 'cancel', label: tr('webview.cancel') }
+  ], function(action) {
+    if (action === 'discard') { doCloseTab(tabId); return; }
+    if (action !== 'save') return;
+    var tab = tabs.find(function(t){return t.id === tabId});
+    if (!tab) return;
+    if (tabId === activeTabId) saveActiveTabState();
+    // URL이 비어 있어도 작성한 헤더와 Body를 저장한다. 저장이 취소되면 탭을 닫지 않는다.
+    _pendingCloseAfterSave = tabId;
+    vscode.postMessage(buildSaveRequestMessage(tab, tab.requestId || undefined));
   });
 }
 
@@ -1587,33 +1593,15 @@ function closeTabs(ids) {
   next();
 
   function showBatchDirtyConfirm(tabId, remaining) {
-    var old = document.getElementById('dirtyConfirmOverlay');
-    if (old) closeDirtyConfirmOverlay(false);
     var tabObj = tabs.find(function(t){return t.id === tabId});
     var tabLabel = tabObj ? (tabObj.name || tr('webview.stage.newRequest')) : '';
-    var overlay = document.createElement('div');
-    overlay.id = 'dirtyConfirmOverlay';
-    overlay.className = 'dirty-confirm-overlay';
-    overlay.innerHTML =
-      '<div class="dirty-confirm-dialog">' +
-        '<div class="dirty-confirm-msg">' + escapeHtml(tf('webview.unsavedCloseNamedPrompt', { name: tabLabel })) + '</div>' +
-        '<div class="dirty-confirm-actions">' +
-          '<button class="dirty-btn dirty-btn-discard" data-action="discard">' + escapeHtml(tr('webview.discard')) + '</button>' +
-          '<button class="dirty-btn dirty-btn-cancel" data-action="cancel">' + escapeHtml(tr('webview.cancel')) + '</button>' +
-        '</div>' +
-        '</div>';
-    document.body.appendChild(overlay);
-    setupDirtyConfirmOverlay(overlay);
-    overlay.addEventListener('click', function(e) {
-      var actionEl = e.target.closest?.('[data-action]');
-      var action = actionEl?.dataset.action;
-      if (!action) return;
-      closeDirtyConfirmOverlay();
-      if (action === 'discard') {
-        doCloseTab(tabId);
-        next();
-      }
-      
+    showConfirmOverlay(tf('webview.unsavedCloseNamedPrompt', { name: tabLabel }), [
+      { action: 'discard', tone: 'discard', label: tr('webview.discard') },
+      { action: 'cancel', tone: 'cancel', label: tr('webview.cancel') }
+    ], function(action) {
+      if (action !== 'discard') return;
+      doCloseTab(tabId);
+      next();
     });
   }
 }
@@ -1716,6 +1704,7 @@ document.addEventListener('click', function(e) {
 });
 
 function handlePrimaryAction() {
+  hideVariableAutocomplete();
   const tab = tabs.find(t => t.id === activeTabId);
   if (!tab) return;
   if (isWebSocketTab(tab)) {
@@ -1734,7 +1723,7 @@ function handlePrimaryAction() {
     clearTabRequestState(tab);
     tab.lastEvent = 'canceled';
     tab.error = null;
-    renderContent();
+    renderRequestActivity();
     vscode.postMessage({ type: 'cancelRequest', tabId: tab.id });
     return;
   }
@@ -1963,7 +1952,7 @@ function switchRequestEditorTabAndRevealInContent(mc, meta) {
 function triggerSaveFromShortcut(forceSaveAs) {
   saveActiveTabState();
   const tab = tabs.find(function(t) { return t.id === activeTabId; });
-  if (!tab || !tab.url) return;
+  if (!tab) return;
   vscode.postMessage(buildSaveRequestMessage(tab, forceSaveAs ? undefined : (tab.requestId || undefined)));
 }
 
@@ -2499,6 +2488,7 @@ function renderContent() {
   releaseSplitDrag();
   hideVariableAutocomplete();
   hideVariablePreviewPopover();
+  renderedContentKey = '';
   if (!activeTabId || tabs.length === 0) {
     mainContent.innerHTML = renderEmptyState(
       tr('webview.empty.hero.title'),
@@ -2536,13 +2526,6 @@ function renderContent() {
   const showSettingsEditor = requestEditorExpanded && isSettingsTab;
   const envLine = '<div class="js-status-strip-host">' + renderStatusStrip(tab) + '</div>';
   const requestInfoRowHtml = '';
-
-  let resHtml = '';
-  if (isWs) {
-    resHtml = renderWebSocketResponse(tab);
-  } else {
-    resHtml = buildHttpResponseAreaHtml(tab);
-  }
 
   mainContent.innerHTML = envLine +
     '<div class="url-bar">' +
@@ -2650,11 +2633,11 @@ function renderContent() {
         '</div>' +
       '</div>' +
       '<div class="divider"><div class="divider-grip"><span></span><span></span><span></span></div></div>' +
-      '<div class="bullet-progress js-bullet-progress' + (tab.loading || (isWs && tab.websocketStatus === 'connecting') ? ' active' : '') + '"><div class="bullet-glow"></div></div>' +
-      '<div class="res-area' + (tab.response && tab.slideIn ? ' slide-in' : '') + '">' + resHtml + '</div>' +
+      '<div class="bullet-progress js-bullet-progress' + (isRequestActivityPending(tab) ? ' active' : '') + '"><div class="bullet-glow"></div></div>' +
+      '<div class="res-area' + (tab.response && tab.slideIn ? ' slide-in' : '') + '">' + renderResponseAreaHtml(tab) + '</div>' +
     '</div>';
 
-  
+  renderedContentKey = getContentKey(tab);
   bindContentEvents();
 
   var previewFrame = mainContent.querySelector('.js-res-preview');
@@ -2688,6 +2671,112 @@ function renderContent() {
       );
     }
   }
+}
+
+function getContentKey(tab) {
+  return tab.id + (isWebSocketTab(tab) ? '|websocket' : '|http');
+}
+
+function isRequestActivityPending(tab) {
+  return !!tab.loading || (isWebSocketTab(tab) && tab.websocketStatus === 'connecting');
+}
+
+function renderResponseAreaHtml(tab) {
+  return isWebSocketTab(tab) ? renderWebSocketResponse(tab) : buildHttpResponseAreaHtml(tab);
+}
+
+/**
+ * 전송·응답·취소·연결처럼 실행 상태만 바뀐 경우 응답 영역과 실행 버튼만 갱신한다.
+ * 요청 입력 요소를 교체하면 포커스, 커서, undo, 한글 조합이 사라지므로 화면 구성이 같을 때는 그대로 둔다.
+ */
+function renderRequestActivity() {
+  var mc = mainContent;
+  var tab = tabs.find(function(t) { return t.id === activeTabId; });
+  var actions = mc.querySelector('.url-hero-actions');
+  var resArea = mc.querySelector('.res-area');
+  if (!tab || !actions || !resArea || renderedContentKey !== getContentKey(tab)) {
+    renderContent();
+    return;
+  }
+  closeActiveFormatMenu();
+
+  var actionHadFocus = actions.contains(document.activeElement);
+  actions.innerHTML = renderPrimaryActionButton(tab);
+  bindPrimaryActionButton(mc);
+  if (actionHadFocus) actions.querySelector('.js-send')?.focus();
+  if (!tab.loading) mc.querySelector('.js-url')?.classList.remove('neon-active');
+
+  var progress = mc.querySelector('.js-bullet-progress');
+  progress?.classList.remove('finishing');
+  progress?.classList.toggle('active', isRequestActivityPending(tab));
+
+  var isWs = isWebSocketTab(tab);
+  var followLog = isWs && isScrolledToEnd(resArea);
+  var previousScroll = resArea.scrollTop;
+  resArea.innerHTML = renderResponseAreaHtml(tab);
+  resArea.classList.toggle('slide-in', !!(tab.response && tab.slideIn));
+  resArea.scrollTop = followLog ? resArea.scrollHeight : (isWs ? previousScroll : 0);
+  bindResponseArea(mc);
+  var previewFrame = mc.querySelector('.js-res-preview');
+  if (previewFrame) syncPreviewFrame(previewFrame, tab);
+  syncResponseSearch(mc);
+  refreshStatusStrip(mc);
+
+  if (splitDragState) return;
+  var reqArea = mc.querySelector('.req-area');
+  var splitEl = mc.querySelector('.split');
+  var dividerEl = mc.querySelector('.divider');
+  if (!reqArea) return;
+  if (reqArea.dataset.manualHeight && !isRequestEditorCollapsed(tab)) {
+    applyManualRequestAreaHeight(reqArea, splitEl, dividerEl, progress, reqArea.style.height, tab, false);
+  } else {
+    applyAdaptiveRequestAreaHeight(reqArea, splitEl, dividerEl, progress, tab);
+  }
+}
+
+function isScrolledToEnd(element) {
+  return element.scrollHeight - element.scrollTop - element.clientHeight < 24;
+}
+
+/** 활성 변수만 바뀐 경우 변수 표시만 갱신하고 입력 요소는 유지한다. */
+function refreshVariableDependentContent() {
+  var tab = tabs.find(function(t) { return t.id === activeTabId; });
+  if (!tab || renderedContentKey !== getContentKey(tab)) {
+    renderContent();
+    return;
+  }
+  var focused = document.activeElement;
+  var focusedKey = focused?.classList?.contains('js-path-var-value') ? focused.closest('.js-path-var-row')?.dataset.key : null;
+  var caret = focusedKey ? focused.selectionStart : null;
+  refreshPathVariablesSection(mainContent);
+  if (focusedKey) {
+    var row = Array.from(mainContent.querySelectorAll('.js-path-var-row')).find(function(item) { return item.dataset.key === focusedKey; });
+    var input = row?.querySelector('.js-path-var-value');
+    if (input) { input.focus(); input.setSelectionRange(caret, caret); }
+  }
+  refreshDraftInsights(mainContent);
+}
+
+function bindPrimaryActionButton(mc) {
+  const sendBtn = mc.querySelector('.js-send');
+  if (!sendBtn) return;
+  sendBtn.addEventListener('click', () => {
+    if (sendBtn.classList.contains('btn-send')) {
+      triggerSendSlam(sendBtn);
+    } else if (sendBtn.classList.contains('btn-stop')) {
+      triggerStopSlam(sendBtn);
+    }
+    handlePrimaryAction();
+  });
+}
+
+function bindResponseArea(mc) {
+  mc.querySelector('.js-ws-disconnect')?.addEventListener('click', function() {
+    const tab = tabs.find(t => t.id === activeTabId);
+    if (!tab) return;
+    websocketDisconnect(tab);
+  });
+  bindResponseViewerEvents(mc);
 }
 
 function bindContentDelegatedEventsOnce() {
@@ -2838,12 +2927,13 @@ function bindContentEvents() {
     urlInputEl.addEventListener('input', function(e) {
       var activeTab = tabs.find(t => t.id === activeTabId);
       var wasWs = isWebSocketTab(activeTab);
+      var previousUrl = activeTab ? activeTab.url : '';
       if (activeTab) {
         activeTab.url = e.target.value;
         activeTab.pathVariableOverrides = prunePathVariableOverrides(activeTab.url, activeTab.pathVariableOverrides);
         syncRequestTypeFromUrl(activeTab);
       }
-      syncParamsFromUrlInput(mc);
+      syncParamsFromUrlInput(mc, previousUrl);
       refreshPathVariablesSection(mc);
       checkUnresolvedVars();
       markDirty();
@@ -2854,8 +2944,15 @@ function bindContentEvents() {
         syncRequestTypeFromUrl(activeTab);
       }
       if (wasWs !== isWebSocketTab(activeTab)) {
+        var caret = e.target.selectionStart;
         renderTabBar();
         renderContent();
+        // HTTP↔WebSocket 화면은 구성이 달라 다시 그린다. 이어서 입력할 수 있게 커서를 되돌린다.
+        var nextUrlInput = mc.querySelector('.js-url');
+        if (nextUrlInput) {
+          nextUrlInput.focus();
+          nextUrlInput.setSelectionRange(caret, caret);
+        }
         return;
       }
       refreshRequestPreflight(mc);
@@ -2877,23 +2974,7 @@ function bindContentEvents() {
   }
 
   
-  const sendBtn = mc.querySelector('.js-send');
-  if (sendBtn) {
-    sendBtn.addEventListener('click', () => {
-      if (sendBtn.classList.contains('btn-send')) {
-        triggerSendSlam(sendBtn);
-      } else if (sendBtn.classList.contains('btn-stop')) {
-        triggerStopSlam(sendBtn);
-      }
-      handlePrimaryAction();
-    });
-  }
-
-  mc.querySelector('.js-ws-disconnect')?.addEventListener('click', function() {
-    const tab = tabs.find(t => t.id === activeTabId);
-    if (!tab) return;
-    websocketDisconnect(tab);
-  });
+  bindPrimaryActionButton(mc);
 
   mc.querySelector('.js-open-default-headers-top')?.addEventListener('click', function() {
     vscode.postMessage({ type: 'openDefaultHeaders' });
@@ -2904,7 +2985,7 @@ function bindContentEvents() {
   mc.querySelector('.js-save')?.addEventListener('click', function() {
     saveActiveTabState();
     const tab = tabs.find(t => t.id === activeTabId);
-    if (!tab || !tab.url) return;
+    if (!tab) return;
     pendingSaveBtn = this;
     vscode.postMessage(buildSaveRequestMessage(tab, tab.requestId || undefined));
   });
@@ -2913,7 +2994,7 @@ function bindContentEvents() {
   mc.querySelector('.js-save-as')?.addEventListener('click', function() {
     saveActiveTabState();
     const tab = tabs.find(t => t.id === activeTabId);
-    if (!tab || !tab.url) return;
+    if (!tab) return;
     pendingSaveBtn = this;
     vscode.postMessage(buildSaveRequestMessage(tab));
   });
@@ -2935,8 +3016,7 @@ function bindContentEvents() {
     showBtnFeedback(this, tr('webview.opened'), 1000);
   });
 
-  
-  bindResponseViewerEvents(mc);
+  bindResponseArea(mc);
 
   mc.querySelector('.js-req-tabs')?.addEventListener('click', (e) => {
     const t = e.target.closest('.tab');
@@ -3085,12 +3165,20 @@ function ensureTrustedScriptsBeforeSend(tab) {
   if (!tab || tab.disableScripts || tab.scriptsTrusted !== false || !hasExecutableScripts(tab.scripts)) {
     return true;
   }
-  if (!window.confirm(tr('webview.importedScriptsTrustPrompt'))) {
-    return false;
-  }
-  tab.scriptsTrusted = true;
-  debouncePersist();
-  return true;
+  // VS Code Webview는 네이티브 confirm을 막고 항상 false를 돌려주므로 패널 대화상자로 묻는다.
+  // Enter로 전송하던 흐름에서 실수로 승인되지 않도록 Cancel에 먼저 포커스를 둔다.
+  showConfirmOverlay(tr('webview.importedScriptsTrustPrompt'), [
+    { action: 'trust', tone: 'save', label: tr('webview.trustScriptsAndSend') },
+    { action: 'cancel', tone: 'cancel', label: tr('webview.cancel') }
+  ], function(action) {
+    if (action !== 'trust' || tabs.indexOf(tab) < 0) return;
+    tab.scriptsTrusted = true;
+    tab.dirty = isTabDirty(tab);
+    renderTabBar();
+    debouncePersist();
+    if (activeTabId === tab.id) sendActiveTab();
+  }, 'cancel');
+  return false;
 }
 
 function sendActiveTab() {
@@ -3102,15 +3190,6 @@ function sendActiveTab() {
   const mc = mainContent;
 
   
-
-  
-  var urlWrap = mc.querySelector('.url-input-wrap');
-  if (urlWrap) {
-    urlWrap.classList.remove('sweep');
-    void urlWrap.offsetWidth;
-    urlWrap.classList.add('sweep');
-    setTimeout(function() { urlWrap.classList.remove('sweep'); }, 350);
-  }
 
   
   const allHeaders = collectAllKv(mc.querySelector('.js-header-rows'));
@@ -3128,7 +3207,7 @@ function sendActiveTab() {
   tab.requestStartedAt = requestStartedAt;
   tab.requestEndedAt = null;
   tab.durationMs = null;
-  renderContent();
+  renderRequestActivity();
 
   
   var urlInput = mc.querySelector('.js-url');
@@ -3257,73 +3336,27 @@ function bindKvRow(container, options) {
 
 var syncingUrlParams = false;
 
-function decodeQueryComponentJs(value) {
-  try {
-    return decodeURIComponent(String(value || '').replace(/\\+/g, ' '));
-  } catch (err) {
-    return String(value || '').replace(/\\+/g, ' ');
-  }
-}
-
-function encodeQueryComponentPreservingTemplates(value) {
-  return String(value || '').replace(/\\{\\{[^{}]+\\}\\}|[^{}]+/g, function(part) {
-    if (part.charAt(0) === '{') return part;
-    return encodeURIComponent(part);
-  });
-}
-
 function splitUrlPartsJs(rawUrl) {
-  var raw = String(rawUrl || '');
-  var working = raw;
-  var fragment = '';
-  var hashIndex = working.indexOf('#');
-  if (hashIndex >= 0) {
-    fragment = working.substring(hashIndex);
-    working = working.substring(0, hashIndex);
-  }
-  var base = working;
-  var query = '';
-  var questionIndex = working.indexOf('?');
-  if (questionIndex >= 0) {
-    base = working.substring(0, questionIndex);
-    query = working.substring(questionIndex + 1);
-  }
-  var pairs = query.split('&').filter(function(part) { return part.length > 0; }).map(function(part) {
-    var eqIndex = part.indexOf('=');
-    if (eqIndex < 0) {
-      return { key: decodeQueryComponentJs(part), value: '' };
-    }
-    return {
-      key: decodeQueryComponentJs(part.substring(0, eqIndex)),
-      value: decodeQueryComponentJs(part.substring(eqIndex + 1))
-    };
-  }).filter(function(pair) { return !!pair.key; });
-  return { base: base, query: query, fragment: fragment, pairs: pairs };
+  return TessraClientRuntime.splitUrlParts(rawUrl);
 }
 
 function composeUrlWithParamsJs(rawUrl, params) {
-  var parts = splitUrlPartsJs(rawUrl);
-  var active = (params || []).filter(function(item) { return item && item.enabled !== false && item.key; });
-  var next = parts.base;
-  if (active.length > 0) {
-    next += '?' + active.map(function(item) {
-      return encodeQueryComponentPreservingTemplates(item.key) + '=' + encodeQueryComponentPreservingTemplates(item.value || '');
-    }).join('&');
-  }
-  return next + parts.fragment;
+  return TessraClientRuntime.composeUrlWithParams(rawUrl, params);
 }
 
-function syncParamsFromUrlInput(mc) {
+// previousUrl에 있던 쿼리 행만 교체한다. URL에 없던 Params와 비활성 행은 사용자가 지울 때까지 남긴다.
+function syncParamsFromUrlInput(mc, previousUrl) {
   if (syncingUrlParams || !mc) return;
   var urlEl = mc.querySelector('.js-url');
   var rows = mc.querySelector('.js-param-rows');
   if (!urlEl || !rows) return;
-  var pairs = splitUrlPartsJs(urlEl.value).pairs;
+  var currentParams = collectKv(rows);
+  var nextParams = TessraClientRuntime.mergeParamsFromUrl(previousUrl || '', urlEl.value, currentParams);
+  // 쿼리가 그대로면 행을 다시 만들지 않아 값 표시 상태와 입력 중인 빈 행을 유지한다.
+  if (JSON.stringify(nextParams) === JSON.stringify(currentParams)) return;
   syncingUrlParams = true;
   try {
-    rows.innerHTML = kvRowsHtml(pairs.map(function(pair) {
-      return { key: pair.key, value: pair.value, enabled: true };
-    }));
+    rows.innerHTML = kvRowsHtml(nextParams);
     rows.querySelectorAll('.kv-row').forEach(syncKvRowSensitivity);
     var tab = tabs.find(function(t) { return t.id === activeTabId; });
     if (tab) {
@@ -3509,9 +3542,7 @@ window.addEventListener('message', (event) => {
     tab.lastEvent = 'canceled';
     tab.error = null;
     if (activeTabId === msg.tabId) {
-      var neonEl = mainContent.querySelector('.js-url.neon-active');
-      if (neonEl) neonEl.classList.remove('neon-active');
-      renderContent();
+      renderRequestActivity();
     } else {
       renderTabBar();
     }
@@ -3573,8 +3604,11 @@ window.addEventListener('message', (event) => {
       }
       
       setTimeout(function() {
-        renderContent();
+        // 기다리는 동안 다른 탭으로 옮겼거나 다시 보냈다면 그 화면을 건드리지 않는다.
+        if (activeTabId !== tab.id || tab.loading) return;
+        renderRequestActivity();
         setTimeout(function() {
+          if (activeTabId !== tab.id) return;
           var sc = tab.response ? Math.floor(tab.response.status / 100) : 0;
           var isError = (sc >= 4 || !tab.response);
 
@@ -3654,7 +3688,7 @@ window.addEventListener('message', (event) => {
       syncVariableAutocomplete(variableAutocompleteState.target);
     }
     renderTabBar();
-    renderContent();
+    refreshVariableDependentContent();
   }
 
   if (msg.type === 'loadRequest') {

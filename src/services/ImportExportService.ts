@@ -12,18 +12,30 @@ import {
 } from '../models/types';
 import { buildUrl, coalesceQueryParams } from '../panels/requestPanel/requestUtils';
 import { importSecretVariables, isSecretId } from './secretVariables';
+import { encodeQueryComponent, serializeQuery, splitUrlParts } from './urlQuery';
 import { YamlParserService } from './YamlParserService';
 
-interface PostmanAuthAttribute {
-  key?: string;
-  value?: string;
-}
-
 type PostmanValue = Record<string, unknown>;
+
+/** 가져왔지만 Tessra에 대응하는 기능이 없어 적용하지 못한 항목. */
+export interface PostmanImportWarning {
+  kind: 'unsupportedAuth' | 'containerScripts';
+  /** 요청·폴더·컬렉션 이름 */
+  name: string;
+  /** 지원하지 않는 인증 타입 이름 */
+  detail?: string;
+}
 
 export interface PostmanImportResult {
   collections: Collection[];
   environments: Environment[];
+  warnings: PostmanImportWarning[];
+}
+
+interface PostmanImportContext {
+  /** 상위 폴더·컬렉션에서 물려받은 인증. Tessra에는 상속이 없으므로 각 요청에 적용한다. */
+  auth: AuthConfig;
+  warnings: PostmanImportWarning[];
 }
 
 // Postman import/export 서비스
@@ -45,12 +57,13 @@ export class ImportExportService {
     const result: PostmanImportResult = {
       collections: [],
       environments: [],
+      warnings: [],
     };
 
     for (const document of documents) {
       if (!document || typeof document !== 'object') { continue; }
       if (this.looksLikePostmanCollection(document)) {
-        const collection = this.importCollection(document as PostmanValue);
+        const collection = this.importCollection(document as PostmanValue, result.warnings);
         if (collection) {
           result.collections.push(collection);
         }
@@ -121,6 +134,7 @@ export class ImportExportService {
     const result: PostmanImportResult = {
       collections: [],
       environments: [],
+      warnings: [],
     };
 
     for (const document of documents) {
@@ -778,16 +792,17 @@ export class ImportExportService {
     return Array.isArray(document.values) && typeof document.name === 'string';
   }
 
-  private static importCollection(document: PostmanValue): Collection | null {
+  private static importCollection(document: PostmanValue, warnings: PostmanImportWarning[]): Collection | null {
     const info = this.asObject(document.info);
     const items = Array.isArray(document.item) ? document.item : [];
     if (!info || typeof info.name !== 'string') { return null; }
+    const context = this.enterContainer(document, info.name, { auth: { type: 'none' }, warnings });
 
     return {
       id: typeof info._postman_id === 'string' && info._postman_id ? info._postman_id : this.generateId(),
       name: info.name,
       items: items
-        .map((item) => this.importCollectionItem(item))
+        .map((item) => this.importCollectionItem(item, context))
         .filter((item): item is CollectionItem => item !== null),
     };
   }
@@ -804,22 +819,32 @@ export class ImportExportService {
     };
   }
 
-  private static importCollectionItem(value: unknown): CollectionItem | null {
+  private static enterContainer(container: PostmanValue, name: string, parent: PostmanImportContext): PostmanImportContext {
+    if (this.hasExecutableScripts(this.importScripts(container))) {
+      // 상위 스크립트를 요청 스크립트와 합치면 실행 순서와 변수 범위가 달라지므로 적용하지 않고 알린다.
+      parent.warnings.push({ kind: 'containerScripts', name });
+    }
+    return { ...parent, auth: this.importAuth(container.auth, name, parent) };
+  }
+
+  private static importCollectionItem(value: unknown, context: PostmanImportContext): CollectionItem | null {
     const item = this.asObject(value);
     if (!item) { return null; }
 
     if (Array.isArray(item.item)) {
+      const folderName = typeof item.name === 'string' && item.name ? item.name : 'Imported Folder';
+      const folderContext = this.enterContainer(item, folderName, context);
       return {
         id: typeof item.id === 'string' && item.id ? item.id : this.generateId(),
         type: 'folder',
-        name: typeof item.name === 'string' && item.name ? item.name : 'Imported Folder',
+        name: folderName,
         children: item.item
-          .map((child) => this.importCollectionItem(child))
+          .map((child) => this.importCollectionItem(child, folderContext))
           .filter((child): child is CollectionItem => child !== null),
       };
     }
 
-    const request = this.importRequest(item.request, typeof item.name === 'string' ? item.name : 'Imported Request');
+    const request = this.importRequest(item, typeof item.name === 'string' ? item.name : 'Imported Request', context);
     if (!request) { return null; }
 
     return {
@@ -830,13 +855,19 @@ export class ImportExportService {
     };
   }
 
-  private static importRequest(value: unknown, fallbackName: string): Request | null {
-    const request = this.asObject(value);
+  private static importRequest(item: PostmanValue, fallbackName: string, context: PostmanImportContext): Request | null {
+    const request = this.asObject(item.request);
     if (!request) { return null; }
 
     const { url, params } = this.importUrl(request.url);
     const body = this.importBody(this.asObject(request.body));
-    const scripts = this.importScripts(request);
+    // Postman v2의 표준 위치는 item.event다. request.event에만 있는 문서도 읽는다.
+    const itemScripts = this.importScripts(item);
+    const requestScripts = this.importScripts(request);
+    const scripts: RequestScripts = {
+      preRequest: itemScripts.preRequest || requestScripts.preRequest,
+      test: itemScripts.test || requestScripts.test,
+    };
     const hasScripts = this.hasExecutableScripts(scripts);
 
     return {
@@ -852,60 +883,53 @@ export class ImportExportService {
       bodyType: body.bodyType,
       formData: body.formData,
       binaryFilePath: body.binaryFilePath,
-      auth: this.importAuth(this.asObject(request.auth)),
+      auth: this.importAuth(request.auth, fallbackName, context),
       scripts,
       disableScripts: hasScripts,
       scriptsTrusted: hasScripts ? false : true,
     };
   }
 
+  // new URL()로 정규화하면 {{var}}가 %7B%7B…로 바뀌고 EUC-KR 쿼리 바이트가 사라지므로 원문을 문자열로 나눈다.
   private static importUrl(value: unknown): { url: string; params: KeyValue[] } {
-    if (typeof value === 'string') {
-      try {
-        const parsed = new URL(value);
-        const params: KeyValue[] = [];
-        parsed.searchParams.forEach((paramValue, key) => {
-          params.push({ key, value: paramValue, enabled: true });
-        });
-        parsed.search = '';
-        return { url: parsed.toString(), params };
-      } catch {
-        return { url: value, params: [] };
-      }
-    }
+    if (typeof value === 'string') { return this.splitImportedUrl(value, []); }
 
     const url = this.asObject(value);
     if (!url) { return { url: '', params: [] }; }
 
-    const raw = typeof url.raw === 'string' ? url.raw : '';
     const params = Array.isArray(url.query)
       ? url.query.map((query) => this.importKeyValue(query)).filter((query): query is KeyValue => query !== null)
       : [];
+    if (typeof url.raw === 'string' && url.raw) { return this.splitImportedUrl(url.raw, params); }
 
-    if (raw) {
-      try {
-        const parsed = new URL(raw);
-        if (params.length === 0) {
-          parsed.searchParams.forEach((paramValue, key) => {
-            params.push({ key, value: paramValue, enabled: true });
-          });
-        }
-        parsed.search = '';
-        return { url: parsed.toString(), params };
-      } catch {
-        return { url: raw, params };
-      }
-    }
-
-    const protocol = typeof url.protocol === 'string' ? `${url.protocol}://` : '';
-    const host = Array.isArray(url.host) ? url.host.join('.') : '';
+    const protocol = typeof url.protocol === 'string' && url.protocol ? `${url.protocol}://` : '';
+    const host = Array.isArray(url.host) ? url.host.join('.') : typeof url.host === 'string' ? url.host : '';
+    const port = typeof url.port === 'string' && url.port ? `:${url.port}` : '';
     const path = Array.isArray(url.path) ? `/${url.path.join('/')}` : '';
-    return { url: `${protocol}${host}${path}`, params };
+    return { url: `${protocol}${host}${port}${path}`, params };
   }
 
-  private static importAuth(auth: PostmanValue | null): AuthConfig {
+  private static splitImportedUrl(raw: string, declared: KeyValue[]): { url: string; params: KeyValue[] } {
+    const parts = splitUrlParts(raw);
+    const enabledCount = declared.filter((param) => param.enabled !== false).length;
+    let params = declared;
+    if (parts.pairs.length > 0 && (declared.length === 0 || enabledCount === parts.pairs.length)) {
+      // Postman의 query 값은 raw와 같은 인코딩 상태다. 이중 인코딩되지 않도록 활성 값은 raw에서 해독해 쓴다.
+      const pairs = parts.pairs.map((pair): KeyValue => ({ ...pair, enabled: true }));
+      params = declared.length === 0
+        ? pairs
+        : declared.map((param) => param.enabled === false ? param : pairs.shift() ?? param);
+    }
+    // Params만으로 원문을 다시 만들 수 없는 `?wsdl` 같은 쿼리는 URL에도 남겨 전송 표기를 유지한다.
+    const url = serializeQuery(params) === parts.query ? parts.base + parts.fragment : raw;
+    return { url, params };
+  }
+
+  private static importAuth(value: unknown, name: string, context: PostmanImportContext): AuthConfig {
+    const auth = this.asObject(value);
+    // auth가 없으면 상위 설정을 상속하고, noauth는 상속을 명시적으로 끊는다.
     if (!auth || typeof auth.type !== 'string') {
-      return { type: 'none' };
+      return JSON.parse(JSON.stringify(context.auth)) as AuthConfig;
     }
 
     switch (auth.type) {
@@ -937,7 +961,10 @@ export class ImportExportService {
           },
         };
       }
+      case 'noauth':
+        return { type: 'none' };
       default:
+        context.warnings.push({ kind: 'unsupportedAuth', name, detail: auth.type });
         return { type: 'none' };
     }
   }
@@ -965,7 +992,7 @@ export class ImportExportService {
           ? body.urlencoded
               .map((entry) => this.importKeyValue(entry))
               .filter((entry): entry is KeyValue => entry !== null && entry.enabled !== false)
-              .map((entry) => `${encodeURIComponent(entry.key)}=${encodeURIComponent(entry.value)}`)
+              .map((entry) => `${encodeQueryComponent(entry.key)}=${encodeQueryComponent(entry.value)}`)
           : [];
         return {
           body: parts.join('&'),
@@ -1245,12 +1272,13 @@ export class ImportExportService {
 
   private static readAuthAttributes(value: unknown): Record<string, string> {
     const result: Record<string, string> = {};
-    if (!Array.isArray(value)) { return result; }
-
-    for (const entry of value) {
-      const attribute = entry as PostmanAuthAttribute;
-      if (typeof attribute.key === 'string' && typeof attribute.value === 'string') {
-        result[attribute.key] = attribute.value;
+    // v2.1은 key/value 배열, v2.0은 객체로 저장한다.
+    const entries: Array<[unknown, unknown]> = Array.isArray(value)
+      ? value.map((entry) => { const attribute = this.asObject(entry); return [attribute?.key, attribute?.value]; })
+      : Object.entries(this.asObject(value) ?? {});
+    for (const [key, attribute] of entries) {
+      if (typeof key === 'string' && typeof attribute === 'string') {
+        result[key] = attribute;
       }
     }
 

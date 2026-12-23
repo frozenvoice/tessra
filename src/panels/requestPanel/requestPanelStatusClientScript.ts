@@ -128,6 +128,12 @@ function renderStatusStripSegment(label, tone, action, meta, tooltip, options) {
   '</' + tag + '>';
 }
 
+// 요청의 TLS가 Default면 사용자 설정(tessra.allowInsecureCertificates)이 적용되므로 같은 경고를 표시한다.
+function isTlsValidationOff(tab) {
+  var mode = normalizeTlsValidation(tab?.tlsValidation);
+  return mode === 'insecure' || (mode !== 'strict' && insecureCertificatesAllowed);
+}
+
 function buildStatusStripSegments(tab) {
   var segments = [];
 
@@ -222,13 +228,13 @@ function buildStatusStripSegments(tab) {
   }
 
   // 5) Risk / non-default execution overrides
-  if (normalizeTlsValidation(tab?.tlsValidation) === 'insecure') {
+  if (isTlsValidationOff(tab)) {
     segments.push(renderStatusStripSegment(
       tr('webview.tlsInsecureStatus'),
       'is-warn',
       'switch-tab',
       'settings:tls-validation',
-      tr('webview.tlsInsecureStatus'),
+      tr(normalizeTlsValidation(tab?.tlsValidation) === 'insecure' ? 'webview.tlsInsecureStatus' : 'webview.tlsInsecureBySettingTooltip'),
       { cue: 'warn', priority: 'critical' }
     ));
   }
@@ -340,7 +346,7 @@ function renderStatusStripExpandDetails(tab) {
   if (tab?.stopAfterHeaders) warnings.push({ label: tr('webview.stopAfterHeadersStatus'), action: 'switch-tab', meta: 'settings:stop-after-headers' });
   if (tab?.saveToHistory === false) warnings.push({ label: tr('webview.saveToHistoryOffStatus'), action: 'switch-tab', meta: 'settings:save-history' });
   if (tab?.skipDefaultHeaders) warnings.push({ label: tr('webview.skipDefaultHeadersStatus'), action: 'switch-tab', meta: 'settings:skip-default-headers' });
-  if (normalizeTlsValidation(tab?.tlsValidation) === 'insecure') {
+  if (isTlsValidationOff(tab)) {
     warnings.push({ label: tr('webview.tlsInsecureStatus'), action: 'switch-tab', meta: 'settings:tls-validation' });
   }
   if (warnings.length) {

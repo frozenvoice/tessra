@@ -86,6 +86,10 @@ Group request history by date and run collections with status summaries.
 - Request stage feedback, richer empty states, status-aware response feedback, and polished response actions
 - Quiet status strip for the environment variable count, applied default headers, referenced request variables, scripts, history saving, and risk overrides; click the Environment segment (or strip expand / Environments view) to open the variable editor
 - Preflight warnings for unresolved `{{variables}}` before you send
+- Edit the query in the URL or the Params tab while disabled parameters, duplicate keys and the original encoding are preserved
+- Request headers that share a name are all sent. Headers that allow a single value, such as `Host` and `Content-Type`, use the last one
+- `user:password@` in a URL is sent as Basic authentication. An explicit Authorization takes precedence, and the credentials are removed when a redirect crosses origins
+- Focus and typed text stay in place while responses, cancellations, WebSocket messages and environment saves arrive
 - Clickable status chips that jump to the relevant request area, focus it, and briefly highlight the linked card
 - Draft change chips that summarize which request sections changed before you save or send
 - Variable Usage disclosure (via the request-variable segment) showing where each `{{variable}}` is used across the request
@@ -98,6 +102,7 @@ Group request history by date and run collections with status summaries.
 - Handshake requests use headers, query params, auth, workspace default headers, environment variables, and TLS override settings
 - Connect and disconnect from the primary action; the Body tab acts as the outgoing text message composer
 - Inbound, outbound, and close diagnostic messages render in a dedicated WebSocket log, with inbound binary frames shown as base64
+- A failed message or keepalive send is explained in the log without changing the actual connection status
 - WebSocket frame/message size limits protect the extension from oversized text or binary messages
 - Upgrade response headers are limited to 16 KiB, with a total handshake deadline (request timeout, or 30 seconds by default). Invalid request header names and control characters are rejected before opening a socket.
 - Optional protocol-level ping keepalive can run at a per-request interval; it is off by default
@@ -127,6 +132,7 @@ Group request history by date and run collections with status summaries.
 - `form-data`
 - `binary`
 - `raw`
+- `GET`, `DELETE` and `OPTIONS` bodies are sent; `HEAD` bodies are not. The `none` body type never sends leftover text
 - Form-data summaries, file chips, and clearer text/file row affordances
 - Safe Body type conversion when switching types with non-empty content: Convert / Keep text / Cancel (no auto-convert; nested form payloads and file form-data are rejected; Binary is never invented)
 
@@ -162,12 +168,15 @@ App-generated request metadata, history, code copies, diagnostics, and script lo
 - Runner options for delay between requests, multiple iterations, and stop-on-failure behavior
 - Runner Stop cancels active requests, retry waits, and inter-request delays
 - Per-request test assertion breakdown, failure diagnostics, and secret-redacted JSON / Markdown report export from the collection runner
+- A request with tests passes or fails by its test results; a request without tests fails on HTTP 400 or higher
 - Rerun failed requests only from the collection runner summary
 - Collection runner executions are saved to history when each request's Save to history setting is enabled
 - Collection filtering with `method:`, `host:`, and `type:` tokens
 - History pinning and filtering with `status:`, `method:`, `host:`, and `pinned:` tokens
 - History snapshots store the executed request state plus timing metadata
 - History pruning via `tessra.historyMaxItems`, with pinned entries preserved
+- Importing the same collection again assigns new IDs where they collide, so each copy can be edited and deleted
+- When two VS Code windows use the same profile, saving a request that changed in the other window asks before overwriting, and the other window's tabs are kept. Editing variables or default headers in both windows at once keeps the last save
 - History Settings action from the History view opens the retention setting directly
 - Denser sidebar rows with method/host summaries and collection/folder item counts
 
@@ -188,6 +197,7 @@ App-generated request metadata, history, code copies, diagnostics, and script lo
 - Quick copy actions for resolved URL, status line, raw headers, and response body
 - Save response body to file
 - Response compare with `Raw`, `Normalized`, and `Pretty` modes
+- The JSON tree, formatting and compare keep the original digits of integers and decimals that JavaScript cannot represent exactly
 - Response summary Pin / Compare ghost actions, with compact contextual mode/metadata cues (no chip wall)
 - Compare settings with ignored headers and ignored JSON paths
 - Compare summaries with body line counts and changed / left-only / right-only totals
@@ -206,7 +216,7 @@ Limits remain active: 256 KiB per line/event, 512 KiB pending parser data, 500 r
 - `pm.test`, `pm.expect` (`equal`, `eql`, `include`, `match`, `property`, `lengthOf`, `a/an`, `above/below`, `true/false/ok`), `pm.environment`
 - `pm.response.responseTime`, `pm.response.responseSize`, `pm.response.headers.has(...)`, `pm.response.to.have.header(...)`, `pm.response.to.be.ok / success / redirect / clientError / serverError / error / json`, `pm.time.iso()`
 - Script utilities for SHA-256, HMAC-SHA256, Base64, UUID v4, and Unix timestamps
-- Imported scripts stay disabled until you explicitly trust them in the request tab
+- Imported scripts stay disabled until you explicitly trust them in the request tab. Sending asks for trust in a panel dialog that defaults to Cancel
 - Script execution timeout is configurable with `tessra.scriptTimeoutMs`
 - Script logs and test results
 - Pass/fail/log summary badges and first-failure highlighting
@@ -223,6 +233,7 @@ Then use `{{sessionKey}}` in request 2.
 
 ### Import / Export
 - cURL import handles common compact flags and warns about unsupported or malformed options
+- cURL import supports `--json`, Bash `$'…'` strings and URLs without a scheme (`http://` is applied), and keeps the original query text
 - Copy as cURL
 - cURL import from Clipboard (`Tessra: Import cURL from Clipboard`) or Command Palette input with multiline continuation support (Bash `\`, PowerShell `` ` ``, CRLF/LF)
 - OpenAPI 3.x / Swagger 2.0 JSON and safe-subset YAML (`.yaml` / `.yml`) import (anchors/aliases and external remote `$ref` excluded)
@@ -230,7 +241,7 @@ Then use `{{sessionKey}}` in request 2.
 - YAML import reports the line of a duplicate mapping key so you can correct it before importing.
 - Tessra JSON collection import
 - Tessra workspace backup export / import for collections, environments, default headers, variables, and active environment state
-- Postman collection import / export
+- Postman collection import / export. Authentication inherited from collections and folders is applied to each request; unsupported authentication and collection or folder scripts are reported after the import
 - Postman environment import / export
 - Import `.env` files as Tessra Environments. Imports are one-time, local, and do not activate or modify the source file.
 
@@ -247,7 +258,7 @@ Workspace Backup / Restore v1 does not include request history or open tabs / ta
 ### Code generation
 - `fetch`
 - `axios`
-- `Java HttpURLConnection`
+- `Java HttpURLConnection` (`PATCH` and `GET` with a body use the Java 11+ `HttpClient`)
 - `Python (requests)`
 - `Go (net/http)`
 - `PowerShell (Invoke-RestMethod)`
@@ -291,7 +302,8 @@ Run `Tessra: Open Guide` to open the user guide inside VS Code.
 ### `tessra.allowInsecureCertificates`
 - Type: `boolean`
 - Default: `false`
-- Disables HTTPS certificate validation only when explicitly enabled
+- Disables HTTPS and WSS certificate validation for requests whose TLS setting is `Default`, only when explicitly enabled
+- Available in user settings only; values in workspace settings are ignored. The request status strip shows `TLS insecure` while it is on
 - Intended for self-signed local or internal environments
 
 ### `tessra.scriptTimeoutMs`

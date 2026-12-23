@@ -40,9 +40,9 @@ body{font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);col
 .req-tab .pin-icon{display:none}
 .req-tab .dirty-dot{color:var(--vscode-foreground,#ccc);font-size:10px;margin-left:3px;opacity:.85}
 .dirty-confirm-overlay{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(5,8,14,.55);backdrop-filter:blur(8px);z-index:9999;display:flex;align-items:center;justify-content:center}
-.dirty-confirm-dialog{background:var(--vscode-editor-background,#1e1e1e);border:1px solid var(--vscode-panel-border,#444);border-radius:6px;padding:20px 24px;min-width:340px;box-shadow:0 4px 24px rgba(0,0,0,.5)}
-.dirty-confirm-msg{font-size:14px;margin-bottom:16px;line-height:1.5}
-.dirty-confirm-actions{display:flex;gap:8px;justify-content:flex-end}
+.dirty-confirm-dialog{background:var(--vscode-editor-background,#1e1e1e);border:1px solid var(--vscode-panel-border,#444);border-radius:6px;padding:20px 24px;box-sizing:border-box;min-width:min(340px,calc(100vw - 24px));max-width:min(460px,calc(100vw - 24px));box-shadow:0 4px 24px rgba(0,0,0,.5)}
+.dirty-confirm-msg{white-space:pre-line;font-size:14px;margin-bottom:16px;line-height:1.5}
+.dirty-confirm-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .dirty-btn{padding:5px 14px;border:none;border-radius:4px;cursor:pointer;font-size:13px;font-family:inherit}
 .dirty-btn-save{background:var(--vscode-button-background,#0078d4);color:var(--vscode-button-foreground,#fff)}
 .dirty-btn-save:hover{background:var(--vscode-button-hoverBackground,#026ec1)}
@@ -656,8 +656,6 @@ body{font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);col
 
 
 
-@keyframes url-sweep{0%{background-position:-100% 0}100%{background-position:200% 0}}
-.url-input-wrap.sweep::after{content:'';position:absolute;top:0;left:0;right:0;bottom:0;border-radius:3px;pointer-events:none;background:linear-gradient(90deg,transparent 0%,rgba(0,122,204,.25) 40%,rgba(0,122,204,.45) 50%,rgba(0,122,204,.25) 60%,transparent 100%);background-size:50% 100%;background-repeat:no-repeat;animation:url-sweep .3s ease forwards}
 
 
 .url-bar input.neon-active{border-color:var(--vscode-focusBorder);outline:1px solid var(--vscode-focusBorder)}
@@ -1092,7 +1090,6 @@ body[data-panel-theme="bold-color"]{
   .btn-stop.stop-slam,
   .btn-sending,
   .res-area.slide-in,
-  .url-input-wrap.sweep::after,
   .spinner{
     animation:none!important;
   }

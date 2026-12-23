@@ -1,5 +1,6 @@
 import { AuthConfig, FormDataField, HttpMethod, KeyValue, PathVariableOverride, RequestBodyType } from '../models/types';
 import { PathVariableService } from './PathVariableService';
+import { RequestBodyService } from './RequestBodyService';
 import { VariableService } from './VariableService';
 
 export interface ExportableRequest {
@@ -38,7 +39,10 @@ export class RequestExportService {
     variables: KeyValue[],
     options?: RequestExportOptions
   ): ResolvedExportRequest {
-    const resolvedHeaders = VariableService.resolveKeyValues(request.headers ?? [], variables);
+    const resolvedHeaders = VariableService.resolveKeyValues(
+      RequestBodyService.withDefaultContentType(request.headers ?? [], request.bodyType),
+      variables
+    );
     const resolvedParams = VariableService.resolveKeyValues(request.params ?? [], variables);
     const defaultHeaders = options?.skipDefaultHeaders
       ? []

@@ -103,6 +103,12 @@ describe('HTML preview sanitization', () => {
     assert.deepStrictEqual(element.attributes.map((attribute) => attribute.name), ['title', 'src']);
   });
 
+  it('removes class and data-* so a response cannot reuse panel styles or delegated actions', () => {
+    const element = new PreviewElement({ class: 'modal-overlay js-send', 'data-action': 'delete', 'data-tab': 'headers', id: 'local-section', title: 'kept' });
+    sanitizePreviewDocument(previewDocument([element]));
+    assert.deepStrictEqual(element.attributes.map((attribute) => attribute.name), ['id', 'title']);
+  });
+
   it('removes every external URL attribute, including SVG links and HTML background/ping', () => {
     const names = ['src', 'href', 'srcset', 'poster', 'action', 'formaction', 'xlink:href', 'background', 'ping'];
     const elements = names.map((name) => new PreviewElement({ [name]: 'https://outside.invalid/resource' }));

@@ -20,7 +20,7 @@ function row(protectedRow = true, pending = false) {
       if (selector === '[data-secret-action="reveal"]') return button;
       if (selector === '[data-secret-action="hide"]') return button.dataset.secretAction === 'hide' ? button : null;
       return null;
-    } };
+    }, remove() {} };
   return { result, value, key, button };
 }
 
@@ -30,7 +30,7 @@ function setup(rows = [row().result]) {
   let nextTimer = 1;
   const envVarRows = {
     querySelectorAll: (selector: string) => selector.includes('[data-protected="1"]') ? rows.filter(r => r.dataset.protected === '1') : rows,
-    replaceChildren() {}, appendChild() {},
+    children: rows, replaceChildren() {}, appendChild() {}, insertBefore() {},
   };
   const context = vm.createContext({ envVarRows,
     envEditor: { classList: { contains: () => false, add() {}, remove() {} } },
@@ -157,5 +157,57 @@ describe('Secret variable Webview boundary', () => {
     vm.runInContext('envAutoSave()', context);
     vm.runInContext("setEnvironmentEditorData(null, null, [], 'profile-a-view-4', 'workspace')", context);
     assert.ok(!cue.has('show'), 'switching to workspace variables clears the cue');
+  });
+
+  it('keeps edited rows on a save echo and never saves the half-replaced list', () => {
+    const fakeRow = (id: string, key: string, value: string) => {
+      const inputs: Record<string, { value?: string; checked?: boolean }> = {
+        '.js-env-key': { value: key }, '.js-env-value': { value }, 'input[type="checkbox"]': { checked: true },
+      };
+      const node = { dataset: { variableId: id, protected: '0' }, _variableMetadata: { id }, _secretState: 'missing', inputs,
+        querySelector: (selector: string) => inputs[selector] ?? null,
+        // Chromium은 포커스가 있는 행을 제거하는 순간 focusout을 발생시킨다.
+        remove() { focusout(); rows.splice(rows.indexOf(node), 1); } };
+      return node;
+    };
+    type FakeRow = ReturnType<typeof fakeRow>;
+    const rows: FakeRow[] = [];
+    const { context, messages } = setup(rows as never);
+    const focusout = () => vm.runInContext('if (!refreshingEnvironmentRows) envAutoSave()', context);
+    vm.runInContext(`
+      refreshEnvironmentEditorSummary = syncEnvironmentEditorControls = refreshEnvironmentEditorLayout = function() {};
+      canEditEnvironmentVariables = function() { return true; };
+      createEnvironmentVariableRow = createRow;
+      envVarRows.insertBefore = insertBefore;
+    `, Object.assign(context, {
+      createRow: (variable: { id: string; key: string; value: string }) => fakeRow(variable.id, variable.key, variable.value),
+      insertBefore: (node: FakeRow, before: FakeRow | null) => {
+        if (rows.includes(node)) rows.splice(rows.indexOf(node), 1);
+        rows.splice(before ? rows.indexOf(before) : rows.length, 0, node);
+      },
+    }));
+    const [host, stale, draft] = [fakeRow('v1', 'host', 'a'), fakeRow('v2', 'old', 'b'), fakeRow('v3', '', 'typing')];
+    rows.push(host, stale, draft);
+    const load = (variables: unknown[], token: string) => vm.runInContext(
+      `setEnvironmentEditorData('env-a', 'Env A', ${JSON.stringify(variables)}, '${token}', 'environment')`, context);
+
+    // 다른 곳에서 바뀐 행만 교체하고, 같은 행과 키를 아직 입력하지 않은 행은 그대로 둔다.
+    load([{ id: 'v4', key: 'added', value: 'n' }, { id: 'v1', key: 'host', value: 'a' }], 'view-2');
+    assert.deepStrictEqual(rows.map((item) => item.dataset.variableId), ['v4', 'v1', 'v3']);
+    assert.strictEqual(rows[1], host);
+    assert.strictEqual(rows[2], draft);
+    assert.deepStrictEqual(messages, [], 'refresh must not save an intermediate list');
+
+    // 저장을 기다리는 입력은 되돌아온 이전 값으로 덮지 않고 새 권한 토큰으로 저장한다.
+    host.inputs['.js-env-value'].value = 'a-typed';
+    vm.runInContext('envSaveTimer = 99', context);
+    load([{ id: 'v4', key: 'added', value: 'n' }, { id: 'v1', key: 'host', value: 'a' }], 'view-3');
+    assert.strictEqual(rows[1].inputs['.js-env-value'].value, 'a-typed');
+    vm.runInContext('envAutoSave()', context);
+    assert.strictEqual((messages[0] as { scopeToken: string }).scopeToken, 'view-3');
+
+    // 저장 대기 중이 아니면 외부 변경을 반영한다.
+    load([{ id: 'v1', key: 'host', value: 'external' }], 'view-4');
+    assert.strictEqual(rows[0].inputs['.js-env-value'].value, 'external');
   });
 });

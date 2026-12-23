@@ -263,9 +263,15 @@ describe('History storage snapshots', () => {
     settings.maxItems = 50;
     const initial = Array.from({ length: 70 }, (_, index) => entry(`item-${index}`, index < 60));
     storage.saveHistory(initial);
-    assert.strictEqual(storage.addHistoryEntry(entry('latest')), 11);
-    assert.strictEqual(storage.getHistory().length, 60);
-    assert.ok(storage.getHistory().every((item) => item.pinned));
+    assert.strictEqual(storage.addHistoryEntry(entry('latest')), 0, 'pinned entries do not use the retention limit');
+    assert.strictEqual(storage.getHistory().length, 71);
+    for (let index = 0; index < 40; index++) { storage.addHistoryEntry(entry(`new-${index}`)); }
+    const retained = storage.getHistory();
+    assert.strictEqual(retained.filter((item) => item.pinned).length, 60);
+    assert.strictEqual(retained.filter((item) => !item.pinned).length, 50);
+    assert.ok(retained.some((item) => item.id === 'item-68'), 'only the excess is removed');
+    assert.ok(!retained.some((item) => item.id === 'item-69'), 'the oldest unpinned entry is removed first');
+    storage.saveHistory(retained.filter((item) => item.pinned));
     storage.setHistoryPin('item-0', false);
     assert.strictEqual(storage.getHistory()[0].pinned, false);
     storage.setHistoryPin('item-0', true);

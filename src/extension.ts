@@ -4,6 +4,7 @@ import { StorageService } from './services/StorageService';
 import { CollectionTreeProvider, CollectionNode } from './providers/CollectionTreeProvider';
 import { HistoryTreeProvider } from './providers/HistoryTreeProvider';
 import { EnvironmentTreeProvider } from './providers/EnvironmentTreeProvider';
+import { assignUniqueCollectionIds, assignUniqueEnvironmentIds } from './providers/importedIdentity';
 import {
   AuthConfig,
   CodegenTarget,
@@ -21,7 +22,7 @@ import {
 } from './models/types';
 import { CurlService } from './services/CurlService';
 import { GuidePanel } from './panels/GuidePanel';
-import { ImportExportService } from './services/ImportExportService';
+import { ImportExportService, PostmanImportWarning } from './services/ImportExportService';
 import { DotEnvService } from './services/DotEnvService';
 import { CodegenService } from './services/CodegenService';
 import {
@@ -189,12 +190,11 @@ export function activate(context: vscode.ExtensionContext) {
     uris: readonly vscode.Uri[],
     options: { openApiOnly?: boolean } = {}
   ): Promise<void> {
-    const collections = storage.getCollections();
-    const environments = storage.getEnvironments();
+    const profileId = storage.getWorkspaceProfileId();
+    const tessraCollections: Collection[] = [];
     const stats: ImportStats = { skippedCollections: 0, skippedItems: 0 };
     const postmanDocuments: unknown[] = [];
     const openApiDocuments: unknown[] = [];
-    let importedCollections = 0;
 
     for (const uri of uris) {
       try {
@@ -220,8 +220,7 @@ export function activate(context: vscode.ExtensionContext) {
 
           const normalized = normalizeImportedCollection(item, stats);
           if (!normalized) { continue; }
-          collections.push(normalized);
-          importedCollections++;
+          tessraCollections.push(normalized);
         }
       } catch (err: unknown) {
         vscode.window.showErrorMessage(
@@ -235,26 +234,33 @@ export function activate(context: vscode.ExtensionContext) {
 
     const importedOpenApi = ImportExportService.importOpenApiDocuments(openApiDocuments);
     const importedPostman = options.openApiOnly
-      ? { collections: [] as Collection[], environments: [] as Environment[] }
+      ? { collections: [] as Collection[], environments: [] as Environment[], warnings: [] as PostmanImportWarning[] }
       : ImportExportService.importDocuments(postmanDocuments);
 
-    collections.push(...importedOpenApi.collections, ...importedPostman.collections);
-    environments.push(...importedOpenApi.environments, ...importedPostman.environments);
-    importedCollections += importedOpenApi.collections.length + importedPostman.collections.length;
+    if (storage.getWorkspaceProfileId() !== profileId) {
+      vscode.window.showWarningMessage(t('warn.importProfileChanged'));
+      return;
+    }
 
-    if (importedCollections > 0) {
+    const importedCollections = [...tessraCollections, ...importedOpenApi.collections, ...importedPostman.collections];
+    if (importedCollections.length > 0) {
+      // 파일을 읽는 동안 저장된 변경을 덮지 않도록 최신 목록에 추가한다.
+      const collections = storage.getCollections();
+      collections.push(...assignUniqueCollectionIds(collections, importedCollections, createImportId));
       storage.saveCollections(collections);
       collectionProvider.refresh();
-      vscode.window.showInformationMessage(t('info.importedCollections', { count: importedCollections }));
+      vscode.window.showInformationMessage(t('info.importedCollections', { count: importedCollections.length }));
     } else if (options.openApiOnly) {
       vscode.window.showWarningMessage(t('warn.noOpenApiDocuments'));
     }
 
-    const importedEnvironmentCount = importedOpenApi.environments.length + importedPostman.environments.length;
-    if (importedEnvironmentCount > 0) {
+    const importedEnvironments = [...importedOpenApi.environments, ...importedPostman.environments];
+    if (importedEnvironments.length > 0) {
+      const environments = storage.getEnvironments();
+      environments.push(...assignUniqueEnvironmentIds(environments, importedEnvironments, createImportId));
       storage.saveEnvironments(environments);
       refreshEnvironmentState();
-      vscode.window.showInformationMessage(t('info.importedEnvironments', { count: importedEnvironmentCount }));
+      vscode.window.showInformationMessage(t('info.importedEnvironments', { count: importedEnvironments.length }));
     }
 
     if (!options.openApiOnly && (stats.skippedCollections > 0 || stats.skippedItems > 0)) {
@@ -263,12 +269,28 @@ export function activate(context: vscode.ExtensionContext) {
         items: stats.skippedItems,
       }));
     }
+    showPostmanImportWarnings(importedPostman.warnings);
+  }
+
+  function showPostmanImportWarnings(warnings: readonly PostmanImportWarning[]): void {
+    const maxNames = 5;
+    for (const [kind, key] of [
+      ['unsupportedAuth', 'warn.postmanUnsupportedAuth'],
+      ['containerScripts', 'warn.postmanContainerScripts'],
+    ] as const) {
+      const names = warnings.filter((warning) => warning.kind === kind)
+        .map((warning) => warning.detail ? `${warning.name} (${warning.detail})` : warning.name);
+      if (names.length === 0) { continue; }
+      const rest = names.length > maxNames ? ` +${names.length - maxNames}` : '';
+      vscode.window.showWarningMessage(t(key, { items: names.slice(0, maxNames).join(', ') + rest }));
+    }
   }
 
   async function importEnvironmentDocuments(uris: readonly vscode.Uri[]): Promise<void> {
-    const environments = storage.getEnvironments();
-    const importedDotEnvNames: string[] = [];
-    let importedJsonCount = 0;
+    const profileId = storage.getWorkspaceProfileId();
+    // 확인창이 열린 동안 저장된 변경(비밀 보호 포함)을 덮지 않도록 가져온 환경만 모아 두고 마지막에 최신 목록에 추가한다.
+    const imported: Array<{ environment: Environment; dotEnv: boolean }> = [];
+    const knownEnvironments = () => [...storage.getEnvironments(), ...imported.map((entry) => entry.environment)];
 
     for (const uri of uris) {
       try {
@@ -307,7 +329,7 @@ export function activate(context: vscode.ExtensionContext) {
           }
 
           const fileName = DotEnvService.environmentFileBasename(uri.fsPath);
-          const proposedName = DotEnvService.createUniqueEnvironmentName(fileName, environments);
+          const proposedName = DotEnvService.createUniqueEnvironmentName(fileName, knownEnvironments());
           const confirmMessage = parsed.skippedInvalidLines > 0
             ? t('confirm.importDotEnvWithSkipped', {
               count: parsed.variables.length,
@@ -330,9 +352,7 @@ export function activate(context: vscode.ExtensionContext) {
             continue;
           }
 
-          const environment = DotEnvService.toEnvironment(createImportId(), proposedName, parsed);
-          environments.push(environment);
-          importedDotEnvNames.push(environment.name);
+          imported.push({ environment: DotEnvService.toEnvironment(createImportId(), proposedName, parsed), dotEnv: true });
           continue;
         }
 
@@ -354,9 +374,8 @@ export function activate(context: vscode.ExtensionContext) {
         for (const item of items) {
           const environment = ImportExportService.importPostmanEnvironmentDocument(item);
           environment.id = createImportId();
-          environment.name = DotEnvService.createUniqueEnvironmentName(environment.name, environments);
-          environments.push(environment);
-          importedJsonCount += 1;
+          environment.name = DotEnvService.createUniqueEnvironmentName(environment.name, knownEnvironments());
+          imported.push({ environment, dotEnv: false });
         }
       } catch (err: unknown) {
         vscode.window.showErrorMessage(
@@ -368,23 +387,33 @@ export function activate(context: vscode.ExtensionContext) {
       }
     }
 
-    if (importedDotEnvNames.length === 0 && importedJsonCount === 0) {
+    if (imported.length === 0) {
       return;
+    }
+    if (storage.getWorkspaceProfileId() !== profileId) {
+      vscode.window.showWarningMessage(t('warn.importProfileChanged'));
+      return;
+    }
+
+    const environments = storage.getEnvironments();
+    for (const { environment } of imported) {
+      environment.name = DotEnvService.createUniqueEnvironmentName(environment.name, environments);
+      environments.push(environment);
     }
 
     // Does not change the active environment — import is additive only.
     storage.saveEnvironments(environments);
     refreshEnvironmentState();
 
-    for (const name of importedDotEnvNames) {
-      const imported = environments.find((environment) => environment.name === name);
+    for (const { environment } of imported.filter((entry) => entry.dotEnv)) {
       vscode.window.showInformationMessage(
         t('info.importedDotEnvEnvironment', {
-          name,
-          count: imported?.variables.length ?? 0,
+          name: environment.name,
+          count: environment.variables.length,
         })
       );
     }
+    const importedJsonCount = imported.filter((entry) => !entry.dotEnv).length;
     if (importedJsonCount > 0) {
       vscode.window.showInformationMessage(t('info.importedEnvironments', { count: importedJsonCount }));
     }
@@ -526,6 +555,28 @@ export function activate(context: vscode.ExtensionContext) {
     catch (error: unknown) { vscode.window.showErrorMessage(secretDiagnostic(error)); }
   }
 
+  // 트리 항목이 필요한 명령을 단축키나 다른 확장에서 인자 없이 호출하면 실행 방법을 안내한다.
+  function registerItemCommand<T>(name: string, isItem: (value: unknown) => value is T, run: (item: T) => unknown): vscode.Disposable {
+    return vscode.commands.registerCommand(name, (value?: unknown) => {
+      if (!isItem(value)) {
+        vscode.window.showInformationMessage(t('info.selectTreeItem'));
+        return undefined;
+      }
+      return run(value);
+    });
+  }
+
+  function isCollectionNode(value: unknown): value is CollectionNode {
+    if (!isRecord(value)) { return false; }
+    return value.kind === 'collection'
+      ? isRecord(value.collection)
+      : (value.kind === 'folder' || value.kind === 'request') && isRecord(value.item);
+  }
+
+  function isHistoryEntry(value: unknown): value is HistoryEntry {
+    return isRecord(value) && typeof value.id === 'string' && isRecord(value.request);
+  }
+
   context.subscriptions.push(
     vscode.commands.registerCommand('tessra.newRequest', () => {
       RequestPanel.show(context.extensionUri, !!RequestPanel.currentPanel);
@@ -537,23 +588,23 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.createFolder', (node: CollectionNode) => runTreeMutation(() => collectionProvider.createFolder(node)))
+    registerItemCommand('tessra.createFolder', isCollectionNode, (node) => runTreeMutation(() => collectionProvider.createFolder(node)))
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.rename', (node: CollectionNode) => runTreeMutation(() => collectionProvider.rename(node)))
+    registerItemCommand('tessra.rename', isCollectionNode, (node) => runTreeMutation(() => collectionProvider.rename(node)))
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.delete', (node: CollectionNode) => runTreeMutation(() => collectionProvider.delete(node)))
+    registerItemCommand('tessra.delete', isCollectionNode, (node) => runTreeMutation(() => collectionProvider.delete(node)))
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.duplicateRequest', (node: CollectionNode) => runTreeMutation(() => collectionProvider.duplicate(node)))
+    registerItemCommand('tessra.duplicateRequest', isCollectionNode, (node) => runTreeMutation(() => collectionProvider.duplicate(node)))
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.saveRequestAs', (node: CollectionNode) => runTreeMutation(() => collectionProvider.saveAs(node)))
+    registerItemCommand('tessra.saveRequestAs', isCollectionNode, (node) => runTreeMutation(() => collectionProvider.saveAs(node)))
   );
 
   context.subscriptions.push(
@@ -583,7 +634,7 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.copyAsCurl', (node: CollectionNode) => {
+    registerItemCommand('tessra.copyAsCurl', isCollectionNode, (node) => {
       if (node.kind === 'request' && node.item.request) {
         const curl = CurlService.generate(
           RequestExportService.resolve(node.item.request, previewVariables(environmentProvider.getActiveVariables()), {
@@ -605,7 +656,7 @@ export function activate(context: vscode.ExtensionContext) {
         openLabel: t('action.import'),
       });
       if (!uris || uris.length === 0) { return; }
-      await importStructuredDocuments(uris);
+      await runTreeMutation(() => importStructuredDocuments(uris));
     })
   );
 
@@ -621,7 +672,7 @@ export function activate(context: vscode.ExtensionContext) {
         openLabel: t('action.import'),
       });
       if (!uris || uris.length === 0) { return; }
-      await importStructuredDocuments(uris, { openApiOnly: true });
+      await runTreeMutation(() => importStructuredDocuments(uris, { openApiOnly: true }));
     })
   );
 
@@ -639,7 +690,7 @@ export function activate(context: vscode.ExtensionContext) {
         openLabel: t('action.import'),
       });
       if (!uris || uris.length === 0) { return; }
-      await importEnvironmentDocuments(uris);
+      await runTreeMutation(() => importEnvironmentDocuments(uris));
     })
   );
 
@@ -784,14 +835,14 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.loadFromHistory', (entry: HistoryEntry) => {
+    registerItemCommand('tessra.loadFromHistory', isHistoryEntry, (entry) => {
       RequestPanel.show(context.extensionUri);
       RequestPanel.currentPanel?.loadRequest(entry.request);
     })
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.loadFromCollection', (node: CollectionNode) => {
+    registerItemCommand('tessra.loadFromCollection', isCollectionNode, (node) => {
       if (node.kind === 'request' && node.item.request) {
         RequestPanel.show(context.extensionUri);
         RequestPanel.currentPanel?.loadRequest(node.item.request);
@@ -800,7 +851,7 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.runCollection', (node: CollectionNode) => {
+    registerItemCommand('tessra.runCollection', isCollectionNode, (node) => {
       let items: CollectionItem[] = [];
       if (node.kind === 'collection') {
         items = node.collection.items;
@@ -819,21 +870,21 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.pinHistory', (entry: HistoryEntry) => {
+    registerItemCommand('tessra.pinHistory', isHistoryEntry, (entry) => {
       storage.setHistoryPin(entry.id, true);
       historyProvider.refresh();
     })
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.unpinHistory', (entry: HistoryEntry) => {
+    registerItemCommand('tessra.unpinHistory', isHistoryEntry, (entry) => {
       storage.setHistoryPin(entry.id, false);
       historyProvider.refresh();
     })
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.deletePinnedHistory', async (entry: HistoryEntry) => {
+    registerItemCommand('tessra.deletePinnedHistory', isHistoryEntry, async (entry) => {
       const confirm = await vscode.window.showWarningMessage(
         `${t('warn.deletePinned.confirm', { count: 1, suffix: 'y' })}\n${entry.request.method} ${entry.request.url}`,
         { modal: true },
@@ -849,6 +900,7 @@ export function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(
     vscode.commands.registerCommand('tessra.clearHistory', async () => {
+      const profileId = storage.getWorkspaceProfileId();
       const history = storage.getHistory();
       const pinned = history.filter((e) => e.pinned);
       const unpinnedCount = history.length - pinned.length;
@@ -868,8 +920,10 @@ export function activate(context: vscode.ExtensionContext) {
         : t('warn.clearHistory.confirm');
 
       const confirm = await vscode.window.showWarningMessage(msg, { modal: true }, t('warn.delete'));
-      if (confirm === t('warn.delete')) {
-        storage.saveHistory(pinned);
+      if (confirm === t('warn.delete') && storage.getWorkspaceProfileId() === profileId) {
+        // 확인한 항목만 지운다. 그 사이 완료된 요청과 새로 고정한 항목은 유지한다.
+        const confirmed = new Set(history.filter((e) => !e.pinned).map((e) => e.id));
+        storage.saveHistory(storage.getHistory().filter((e) => e.pinned || !confirmed.has(e.id)));
         historyProvider.refresh();
       }
     })
@@ -886,11 +940,11 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.renameEnvironment', (env: Environment) => runTreeMutation(() => environmentProvider.renameEnvironment(env)))
+    registerItemCommand('tessra.renameEnvironment', isEnvironmentExportTarget, (env) => runTreeMutation(() => environmentProvider.renameEnvironment(env)))
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.deleteEnvironment', (env: Environment) => runTreeMutation(async () => {
+    registerItemCommand('tessra.deleteEnvironment', isEnvironmentExportTarget, (env) => runTreeMutation(async () => {
       await environmentProvider.deleteEnvironment(env);
       updateStatusBar(envStatusBar, environmentProvider);
       RequestPanel.currentPanel?.updateActiveEnv(environmentProvider.getActiveEnvironmentName());
@@ -898,7 +952,7 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.editEnvironment', (env: Environment) => {
+    registerItemCommand('tessra.editEnvironment', isEnvironmentExportTarget, (env) => {
       RequestPanel.show(context.extensionUri);
       void RequestPanel.currentPanel?.loadEnvironment(env).catch((error) => vscode.window.showErrorMessage(secretDiagnostic(error)));
     })
@@ -919,7 +973,7 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.setActiveEnvironment', (env: Environment) => {
+    registerItemCommand('tessra.setActiveEnvironment', isEnvironmentExportTarget, (env) => {
       environmentProvider.activeEnvId = env.id;
       environmentProvider.refresh();
       updateStatusBar(envStatusBar, environmentProvider);
@@ -940,7 +994,7 @@ export function activate(context: vscode.ExtensionContext) {
   let envClickTimer: ReturnType<typeof setTimeout> | null = null;
   let envLastClickId: string | null = null;
   context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.onEnvironmentClick', (env: Environment) => {
+    registerItemCommand('tessra.onEnvironmentClick', isEnvironmentExportTarget, (env) => {
       if (envLastClickId === env.id && envClickTimer) {
         // Double click: toggle active state and show the variable editor.
         clearTimeout(envClickTimer);
@@ -1120,13 +1174,21 @@ export function activate(context: vscode.ExtensionContext) {
           }
           const renamed = storage.renameWorkspaceProfile(target.label, trimmedNewName);
           if (target.label === current) {
-            await vscode.workspace.getConfiguration('tessra').update(
-              'workspaceProfile',
-              renamed.newName,
-              vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0
-                ? vscode.ConfigurationTarget.Workspace
-                : vscode.ConfigurationTarget.Global
-            );
+            try {
+              await vscode.workspace.getConfiguration('tessra').update(
+                'workspaceProfile',
+                renamed.newName,
+                vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0
+                  ? vscode.ConfigurationTarget.Workspace
+                  : vscode.ConfigurationTarget.Global
+              );
+            } catch (error: unknown) {
+              // 설정이 옛 이름으로 남으면 다음 실행에서 빈 프로필이 열리므로 이름 변경을 되돌린다.
+              if (storage.getWorkspaceProfileName() === renamed.oldName) {
+                storage.renameWorkspaceProfile(renamed.newName, renamed.oldName);
+              }
+              throw error;
+            }
           }
           vscode.window.showInformationMessage(t('info.workspaceProfileRenamed', {
             oldProfile: renamed.oldName,
@@ -1237,8 +1299,9 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => {
     const displayLanguageChanged = event.affectsConfiguration('tessra.displayLanguage');
     const requestPanelThemeChanged = event.affectsConfiguration('tessra.requestPanelTheme');
+    const insecureCertificatesChanged = event.affectsConfiguration('tessra.allowInsecureCertificates');
     const workspaceProfileChanged = event.affectsConfiguration('tessra.workspaceProfile');
-    if (!displayLanguageChanged && !requestPanelThemeChanged && !workspaceProfileChanged) { return; }
+    if (!displayLanguageChanged && !requestPanelThemeChanged && !insecureCertificatesChanged && !workspaceProfileChanged) { return; }
 
     if (displayLanguageChanged) {
       envStatusBar.tooltip = t('statusBar.switchEnvironment');
@@ -1258,7 +1321,7 @@ export function activate(context: vscode.ExtensionContext) {
       environmentProvider.refresh();
     }
 
-    if (displayLanguageChanged || requestPanelThemeChanged) {
+    if (displayLanguageChanged || requestPanelThemeChanged || insecureCertificatesChanged) {
       RequestPanel.refreshCurrentPanel();
     }
   }));

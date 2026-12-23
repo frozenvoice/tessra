@@ -88,6 +88,10 @@ Tessra는 계정, 동기화, 요금제 제약 없이 VS Code 안에서 빠르게
 - 요청 단계 피드백, 빈 상태 화면, 응답 상태 피드백, 정돈된 액션 버튼 UI
 - 환경 변수 수, 적용할 기본 헤더 수, 요청에서 참조한 변수 수, 스크립트, 히스토리 저장, 위험 설정을 보여주는 Quiet 상태 스트립; Environment 세그먼트(또는 스트립 확장 / Environments 뷰)에서 변수 편집기를 연다
 - 전송 전 미해결 `{{variable}}`을 알려주는 프리플라이트 경고
+- URL과 Params 탭의 쿼리를 함께 편집하며, 비활성 파라미터·중복 키·원문 인코딩을 유지
+- 이름이 같은 요청 헤더를 모두 전송. `Host`·`Content-Type`처럼 값이 하나여야 하는 헤더는 마지막 값만 사용
+- URL의 `user:password@`를 Basic 인증으로 전송. 직접 지정한 Authorization이 우선하며 다른 origin으로 이동하면 제거
+- 입력 중 응답·취소·WebSocket 메시지·환경 저장 결과가 도착해도 포커스와 입력 내용을 유지
 - 관련 탭으로 바로 이동하고, 연결된 카드에 포커스와 잠깐의 하이라이트를 주는 클릭형 상태 배지
 - 저장하거나 보내기 전에 어느 영역이 바뀌었는지 보여주는 요청 변경 칩
 - 상태 스트립의 요청 변수 영역으로 여는 Variable Usage disclosure — `{{variable}}`이 URL / 헤더 / 바디 / 인증 / 스크립트 어디에 쓰였는지 표시
@@ -100,6 +104,7 @@ Tessra는 계정, 동기화, 요금제 제약 없이 VS Code 안에서 빠르게
 - 연결 handshake에 headers, query params, auth, 워크스페이스 default headers, 환경 변수, TLS override 설정 적용
 - 기본 액션 버튼으로 연결 / 연결 해제, Body 탭은 전송할 텍스트 메시지 작성기로 사용
 - 전송 / 수신 / close 진단 메시지를 WebSocket 로그로 표시하고, 수신한 binary frame은 base64로 표시
+- 메시지나 keepalive 전송이 실패하면 로그에 이유를 표시하고 실제 연결 상태는 그대로 유지
 - WebSocket frame/message size limit으로 과도하게 큰 text/binary 메시지로부터 확장을 보호
 - Upgrade 응답 헤더는 16KiB로 제한하며 전체 handshake에는 요청 timeout 또는 기본 30초 상한을 적용. 잘못된 요청 헤더 이름·제어 문자는 socket 생성 전에 거절
 - 요청별 protocol-level ping keepalive 옵션 제공. 기본값은 꺼짐
@@ -128,6 +133,7 @@ Tessra는 계정, 동기화, 요금제 제약 없이 VS Code 안에서 빠르게
 - `form-data`
 - `binary`
 - `raw`
+- `GET`·`DELETE`·`OPTIONS`의 Body도 전송하며 `HEAD`의 Body는 전송하지 않음. Body 타입이 `none`이면 남아 있는 텍스트를 보내지 않음
 - 필드/파일 개수 요약, 파일 칩, 텍스트/파일 구분이 강화된 form-data UX
 - Body 타입이 바뀌고 내용이 비어 있지 않을 안전한 변환 확인(Convert / Keep text / Cancel). 자동 변환 없음. 중첩 form 변환·파일 form-data·Binary 파일 생성은 거절
 
@@ -163,12 +169,15 @@ Tessra는 계정, 동기화, 요금제 제약 없이 VS Code 안에서 빠르게
 - 요청 사이 지연, 반복 실행, 실패 시 중지를 설정할 수 있는 컬렉션 러너 옵션
 - Runner Stop은 진행 중 요청, 재시도 대기, 요청 사이 지연을 함께 중단
 - 컬렉션 러너의 요청별 단언(assertion) pass/fail 상세, 실패 진단, 민감정보 마스킹 JSON / Markdown 보고서 내보내기
+- 테스트가 있는 요청은 테스트 결과로 성공 여부를 판정하고, 테스트가 없으면 HTTP 400 이상을 실패로 판정
 - 컬렉션 러너 결과에서 실패한 요청만 다시 실행
 - 각 요청의 history 저장 설정이 켜져 있으면 컬렉션 러너 실행도 history에 저장
 - `method:` / `host:` / `type:` 토큰을 지원하는 Collection 필터
 - `status:` / `method:` / `host:` / `pinned:` 토큰을 지원하는 History 필터
 - 실행 시점 스냅샷과 timing metadata 기반 history 저장
 - 고정 항목은 유지하면서 `tessra.historyMaxItems` 기준 자동 정리
+- 같은 컬렉션을 다시 가져와도 겹치는 ID를 새로 부여해 각각 편집·삭제할 수 있음
+- 두 VS Code 창에서 같은 프로필을 사용할 때 다른 창에서 바뀐 요청은 덮어쓰기 전에 묻고 다른 창의 탭을 보존. 변수 편집기와 기본 헤더 편집기를 두 창에서 동시에 수정하면 나중에 저장한 내용이 남음
 - History view 제목 영역의 History Settings 액션으로 보존 개수 설정 바로 열기
 - 메서드/호스트 요약, 컬렉션/폴더 개수를 보여주는 더 촘촘한 사이드바 정보 밀도
 
@@ -189,6 +198,7 @@ Tessra는 계정, 동기화, 요금제 제약 없이 VS Code 안에서 빠르게
 - resolved URL, status line, raw headers, body를 바로 복사하는 빠른 액션
 - 응답 본문 저장
 - `Raw`, `Normalized`, `Pretty` 모드 응답 비교
+- JSON 트리·서식·비교에서 JavaScript가 정확히 나타낼 수 없는 큰 정수와 소수의 원문을 유지
 - 비교 활성/비기본 Mode·Metadata를 작은 문맥 텍스트로 표시 (칩 월 없음)
 - ignore headers / ignore JSON paths 기반 비교 설정
 - 본문 줄 수와 changed / left-only / right-only 개수를 요약하는 비교 요약
@@ -207,7 +217,7 @@ UTF-8 다중 바이트/chunk/BOM, CR/LF/CRLF, 빈 줄 이벤트 경계, 여러 `
 - `pm.test`, `pm.expect` (`equal`, `eql`, `include`, `match`, `property`, `lengthOf`, `a/an`, `above/below`, `true/false/ok`), `pm.environment`
 - `pm.response.responseTime`, `pm.response.responseSize`, `pm.response.headers.has(...)`, `pm.response.to.have.header(...)`, `pm.response.to.be.ok / success / redirect / clientError / serverError / error / json`, `pm.time.iso()`
 - SHA-256, HMAC-SHA256, Base64, UUID v4, Unix timestamp용 Script utilities
-- import로 들어온 스크립트는 요청 탭에서 명시적으로 신뢰 처리하기 전까지 비활성화 유지
+- import로 들어온 스크립트는 요청 탭에서 명시적으로 신뢰 처리하기 전까지 비활성화 유지. 전송할 때 패널 안의 확인 창에서 신뢰 여부를 묻고 기본 선택은 취소
 - `tessra.scriptTimeoutMs` 설정으로 script 실행 제한 시간을 조정 가능
 - script logs / test 결과 표시
 - pass / fail / log 요약 배지와 첫 실패 강조
@@ -224,6 +234,7 @@ pm.environment.set("sessionKey", String(body.key));
 
 ### Import / Export
 - 흔한 축약 flag를 처리하고 지원하지 않거나 잘못된 옵션은 경고로 알려주는 cURL import
+- cURL의 `--json`, Bash `$'…'` 문자열, 스킴 없는 URL(`http://` 적용)을 지원하고 쿼리의 원문 표기를 보존
 - Copy as cURL
 - 클립보드 cURL 가져오기(`Tessra: Import cURL from Clipboard`) 및 여러 줄 cURL 줄 연속(`\`, PowerShell `` ` ``, CRLF/LF) 지원
 - OpenAPI 3.x / Swagger 2.0 JSON 및 안전 부분집합 YAML(`.yaml` / `.yml`) 가져오기 (앵커/별칭 및 외부 원격 `$ref` 차단)
@@ -231,7 +242,7 @@ pm.environment.set("sessionKey", String(body.key));
 - `/users/{userId}` 같은 OpenAPI path parameter는 `/users/{{userId}}` 형태의 Tessra placeholder로 가져오기
 - Tessra JSON collection import
 - 컬렉션, 환경, 기본 헤더, 변수, 활성 환경 상태를 묶은 Tessra 워크스페이스 백업 export / import
-- Postman collection import / export
+- Postman collection import / export. 컬렉션·폴더에서 상속한 인증을 요청에 적용하고, 지원하지 않는 인증이나 컬렉션·폴더 스크립트는 가져온 뒤 경고로 안내
 - Postman environment import / export
 - `.env` 파일을 Tessra Environment로 가져오기. 한 번만 복사되며, 로컬에만 저장되고, 원본 파일을 수정하거나 자동으로 활성 환경으로 바꾸지 않습니다.
 
@@ -248,7 +259,7 @@ Workspace Backup / Restore v1에는 요청 히스토리와 열린 탭 / 탭 상�
 ### 코드 생성
 - `fetch`
 - `axios`
-- `Java HttpURLConnection`
+- `Java HttpURLConnection` (`PATCH`와 Body가 있는 `GET`은 Java 11 이상의 `HttpClient`)
 - `Python (requests)`
 - `Go (net/http)`
 - `PowerShell (Invoke-RestMethod)`
@@ -292,7 +303,8 @@ VS Code 안에서 사용자 가이드를 보려면 `Tessra: Open Guide`를 실�
 ### `tessra.allowInsecureCertificates`
 - 타입: `boolean`
 - 기본값: `false`
-- 명시적으로 켠 경우에만 HTTPS 인증서 검증 비활성화
+- 명시적으로 켠 경우에만 TLS 설정이 `Default`인 요청의 HTTPS·WSS 인증서 검증을 비활성화
+- 사용자 설정에서만 켤 수 있으며 워크스페이스 설정의 값은 무시함. 켜져 있으면 요청 상태 스트립에 `TLS 비보안`을 표시
 - 자체 서명 인증서를 쓰는 로컬 개발 환경용
 
 ### `tessra.scriptTimeoutMs`
