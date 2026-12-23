@@ -552,6 +552,27 @@ describe('CurlService', () => {
     });
   });
 
+  it('큰따옴표 안의 백슬래시는 셸이 해석하는 문자 앞에서만 이스케이프로 처리한다', () => {
+    // 기대값은 bash의 printf %s "…" 출력과 같다.
+    const cases: Array<[string, string]> = [
+      ['a\\nb \\t \\d', 'a\\nb \\t \\d'],
+      ['{\\"a\\":\\"x\\\\ny\\nz\\"}', '{"a":"x\\ny\\nz"}'],
+      ['cost \\$5 \\`x\\` y', 'cost $5 `x` y'],
+      ['one\\\n  two', 'one  two'],
+    ];
+    for (const [source, expected] of cases) {
+      assert.strictEqual(CurlService.parse(`curl https://example.com -d "${source}" -H "X-A: 1"`).body, expected);
+    }
+    assert.strictEqual(CurlService.parse('curl https://example.com -d a\\nb').body, 'anb');
+  });
+
+  it('@로 시작하는 Body를 curl이 파일로 읽지 않게 내보낸다', () => {
+    const generate = (body: string) => CurlService.generate({ method: 'POST', url: 'https://example.com', body, bodyType: 'raw' });
+    assert.match(generate('@/etc/passwd'), /--data-raw '@\/etc\/passwd'$/);
+    assert.match(generate('a@b'), /-d 'a@b'$/);
+    assert.strictEqual(CurlService.parse(generate('@note')).body, '@note');
+  });
+
   describe('--json', () => {
     const header = (req: ReturnType<typeof CurlService.parse>, key: string) =>
       req.headers.filter((h) => h.key.toLowerCase() === key).map((h) => h.value);

@@ -383,7 +383,7 @@ export class ImportExportService {
         const media = this.asObject(this.resolveMaybeRef(document, content[mediaType]));
         const schema = this.asObject(this.resolveMaybeRef(document, media?.schema));
         const example = this.readMediaTypeExample(document, media, schema);
-        return this.materializeBodyFromMediaType(mediaType, schema, example);
+        return this.materializeBodyFromMediaType(document, mediaType, schema, example);
       }
     }
 
@@ -416,9 +416,9 @@ export class ImportExportService {
     const bodyParameter = parameters.find((parameter) => String(parameter.in || '').toLowerCase() === 'body');
     if (bodyParameter) {
       const schema = this.asObject(this.resolveMaybeRef(document, bodyParameter.schema));
-      const example = this.readOpenApiExample(document, bodyParameter) ?? this.buildExampleFromSchema(schema);
+      const example = this.readOpenApiExample(document, bodyParameter);
       const mediaType = consumes.find((value) => value.includes('json') || value.includes('xml')) || consumes[0] || 'application/json';
-      return this.materializeBodyFromMediaType(mediaType, schema, example);
+      return this.materializeBodyFromMediaType(document, mediaType, schema, example);
     }
 
     return { body: '', bodyType: 'none', formData: [] };
@@ -444,6 +444,7 @@ export class ImportExportService {
   }
 
   private static materializeBodyFromMediaType(
+    document: PostmanValue,
     mediaType: string,
     schema: PostmanValue | null,
     example: unknown
@@ -466,7 +467,7 @@ export class ImportExportService {
     }
     if (normalized.includes('x-www-form-urlencoded')) {
       return {
-        body: this.buildFormEncodedBody(example, schema),
+        body: this.buildFormEncodedBody(document, example, schema),
         bodyType: 'form',
         formData: [],
       };
@@ -475,7 +476,7 @@ export class ImportExportService {
       return {
         body: '',
         bodyType: 'formdata',
-        formData: this.buildFormDataFields(schema, example),
+        formData: this.buildFormDataFields(document, schema, example),
       };
     }
     if (normalized.includes('octet-stream') || this.isBinarySchema(schema)) {
@@ -564,7 +565,7 @@ export class ImportExportService {
       return schema.example;
     }
 
-    return this.buildExampleFromSchema(schema);
+    return this.buildExampleFromSchema(document, schema);
   }
 
   private static readOpenApiExample(document: PostmanValue, parameter: PostmanValue): unknown {
@@ -583,61 +584,120 @@ export class ImportExportService {
       return parameter.default;
     }
 
-    return this.buildExampleFromSchema(schema);
+    return this.buildExampleFromSchema(document, schema);
   }
 
-  private static buildExampleFromSchema(schema: PostmanValue | null, depth = 0): unknown {
-    if (!schema || depth > 3) { return ''; }
-    if (Object.prototype.hasOwnProperty.call(schema, 'example')) { return schema.example; }
-    if (Object.prototype.hasOwnProperty.call(schema, 'default')) { return schema.default; }
-
-    if (Array.isArray(schema.enum) && schema.enum.length > 0) {
-      return schema.enum[0];
-    }
-
-    const schemaType = typeof schema.type === 'string' ? schema.type.toLowerCase() : '';
-    if (schemaType === 'object' || (!schemaType && this.asObject(schema.properties))) {
-      const properties = this.asObject(schema.properties);
-      const result: Record<string, unknown> = {};
-      if (properties) {
-        for (const [key, propertyValue] of Object.entries(properties)) {
-          result[key] = this.buildExampleFromSchema(this.asObject(propertyValue), depth + 1);
-        }
-      }
-      return result;
-    }
-
-    if (schemaType === 'array') {
-      const itemSchema = this.asObject(schema.items);
-      return [this.buildExampleFromSchema(itemSchema, depth + 1)];
-    }
-
-    if (schemaType === 'integer' || schemaType === 'number') { return 0; }
-    if (schemaType === 'boolean') { return true; }
-    return '';
+  private static buildExampleFromSchema(document: PostmanValue, schema: unknown): unknown {
+    const budget = { nodes: 5000 };
+    const fill = (value: unknown): unknown => {
+      if (value === undefined) { return ''; }
+      if (Array.isArray(value)) { return value.map(fill); }
+      const object = this.asObject(value);
+      return object ? Object.fromEntries(Object.entries(object).map(([key, entry]) => [key, fill(entry)])) : value;
+    };
+    return fill(this.sampleSchema(document, schema, [], budget));
   }
 
-  private static buildFormEncodedBody(example: unknown, schema: PostmanValue | null): string {
-    const value = this.asObject(example) ?? this.asObject(this.buildExampleFromSchema(schema));
+  /**
+   * 스키마의 예시 값을 만든다. $ref는 문서 안에서 해석하고 allOf는 합치며 oneOf·anyOf는 첫 번째 후보를 쓴다.
+   * 형식을 알 수 없으면 undefined를 반환한다. 자신을 참조하는 스키마는 반복 지점에서 멈춘다.
+   */
+  private static sampleSchema(document: PostmanValue, value: unknown, path: PostmanValue[], budget: { nodes: number }): unknown {
+    const schema = this.asObject(this.resolveMaybeRef(document, value));
+    if (!schema || path.includes(schema) || path.length > 12 || budget.nodes-- <= 0) { return undefined; }
+    const has = (key: string) => Object.prototype.hasOwnProperty.call(schema, key);
+    if (has('example')) { return schema.example; }
+    if (Array.isArray(schema.examples) && schema.examples.length > 0) { return schema.examples[0]; }
+    if (has('default')) { return schema.default; }
+    if (has('const')) { return schema.const; }
+    if (Array.isArray(schema.enum) && schema.enum.length > 0) { return schema.enum[0]; }
+
+    const nested = [...path, schema];
+    const sample = (child: unknown) => this.sampleSchema(document, child, nested, budget);
+    let result: unknown;
+    for (const part of this.schemaParts(document, schema)) { result = this.mergeSamples(result, sample(part)); }
+
+    const properties = this.asObject(schema.properties);
+    const type = this.schemaType(schema);
+    if (type === 'object' || (!type && properties)) {
+      const own = Object.fromEntries(Object.entries(properties ?? {})
+        // 자기 자신을 다시 담는 속성은 예시를 끝낼 수 없으므로 넣지 않는다.
+        .filter(([, property]) => !nested.includes(this.resolveMaybeRef(document, property) as PostmanValue))
+        .map(([key, property]) => [key, sample(property)]));
+      return this.mergeSamples(result, own);
+    }
+    if (result !== undefined) { return result; }
+    if (type === 'array') {
+      return nested.includes(this.resolveMaybeRef(document, schema.items) as PostmanValue) ? [] : [sample(schema.items)];
+    }
+    if (type === 'integer' || type === 'number') { return 0; }
+    if (type === 'boolean') { return true; }
+    return type === 'string' ? '' : undefined;
+  }
+
+  private static mergeSamples(base: unknown, next: unknown): unknown {
+    if (next === undefined) { return base; }
+    const left = this.asObject(base);
+    const right = this.asObject(next);
+    if (!left || !right) { return next; }
+    const merged: PostmanValue = { ...left };
+    for (const [key, value] of Object.entries(right)) { merged[key] = this.mergeSamples(left[key], value); }
+    return merged;
+  }
+
+  /** 현재 스키마와 함께 적용할 하위 스키마. oneOf·anyOf는 null이 아닌 첫 번째 후보만 고른다. */
+  private static schemaParts(document: PostmanValue, schema: PostmanValue): unknown[] {
+    const parts: unknown[] = Array.isArray(schema.allOf) ? [...schema.allOf] : [];
+    for (const variants of [schema.oneOf, schema.anyOf]) {
+      if (!Array.isArray(variants)) { continue; }
+      const chosen = variants.find((variant) => this.schemaType(this.asObject(this.resolveMaybeRef(document, variant))) !== 'null');
+      if (chosen !== undefined) { parts.push(chosen); }
+    }
+    return parts;
+  }
+
+  // OpenAPI 3.1은 type에 ['string', 'null'] 같은 배열을 허용한다.
+  private static schemaType(schema: PostmanValue | null): string {
+    const types = Array.isArray(schema?.type) ? schema.type : [schema?.type];
+    const names = types.filter((type): type is string => typeof type === 'string').map((type) => type.toLowerCase());
+    return names.find((type) => type !== 'null') ?? names[0] ?? '';
+  }
+
+  /** allOf 등으로 나뉜 속성까지 모은다. 같은 이름은 나중에 선언한 스키마가 우선한다. */
+  private static collectSchemaProperties(document: PostmanValue, value: unknown, path: PostmanValue[] = []): Map<string, PostmanValue | null> {
+    const properties = new Map<string, PostmanValue | null>();
+    const schema = this.asObject(this.resolveMaybeRef(document, value));
+    if (!schema || path.includes(schema) || path.length > 12) { return properties; }
+    for (const part of this.schemaParts(document, schema)) {
+      for (const [key, property] of this.collectSchemaProperties(document, part, [...path, schema])) { properties.set(key, property); }
+    }
+    for (const [key, property] of Object.entries(this.asObject(schema.properties) ?? {})) {
+      properties.set(key, this.asObject(this.resolveMaybeRef(document, property)));
+    }
+    return properties;
+  }
+
+  private static buildFormEncodedBody(document: PostmanValue, example: unknown, schema: PostmanValue | null): string {
+    const value = this.asObject(example) ?? this.asObject(this.buildExampleFromSchema(document, schema));
     if (!value) { return ''; }
     return Object.entries(value)
       .map(([key, entry]) => `${encodeURIComponent(key)}=${encodeURIComponent(this.stringifyExampleValue(entry))}`)
       .join('&');
   }
 
-  private static buildFormDataFields(schema: PostmanValue | null, example: unknown): FormDataField[] {
+  private static buildFormDataFields(document: PostmanValue, schema: PostmanValue | null, example: unknown): FormDataField[] {
     const exampleObject = this.asObject(example);
-    const properties = this.asObject(schema?.properties);
+    const properties = this.collectSchemaProperties(document, schema);
     const fieldNames = new Set<string>([
-      ...Object.keys(properties ?? {}),
+      ...properties.keys(),
       ...Object.keys(exampleObject ?? {}),
     ]);
 
     return Array.from(fieldNames).map((key) => {
-      const propertySchema = this.asObject(properties?.[key]);
+      const propertySchema = properties.get(key) ?? null;
       const fieldValue = exampleObject && Object.prototype.hasOwnProperty.call(exampleObject, key)
         ? exampleObject[key]
-        : this.buildExampleFromSchema(propertySchema);
+        : this.buildExampleFromSchema(document, propertySchema);
       const isFile = this.isBinarySchema(propertySchema);
       return {
         id: this.generateId(),
@@ -693,7 +753,7 @@ export class ImportExportService {
 
   private static isBinarySchema(schema: PostmanValue | null): boolean {
     if (!schema) { return false; }
-    const schemaType = typeof schema.type === 'string' ? schema.type.toLowerCase() : '';
+    const schemaType = this.schemaType(schema);
     const format = typeof schema.format === 'string' ? schema.format.toLowerCase() : '';
     return schemaType === 'string' && (format === 'binary' || format === 'base64');
   }
@@ -714,14 +774,13 @@ export class ImportExportService {
       const segments = current.$ref.slice(2).split('/');
       let cursor: unknown = document;
       for (const segment of segments) {
-        const decoded = segment.replace(/~1/g, '/').replace(/~0/g, '~');
+        const decoded = this.decodeRefSegment(segment);
         if (
           decoded === '__proto__'
           || decoded === 'constructor'
           || decoded === 'prototype'
           || !cursor
           || typeof cursor !== 'object'
-          || Array.isArray(cursor)
           || !Object.prototype.hasOwnProperty.call(cursor, decoded)
         ) {
           return resolved;
@@ -736,6 +795,13 @@ export class ImportExportService {
       return resolved;
     }
     return resolved;
+  }
+
+  // $ref는 URI fragment이므로 %7B 같은 이스케이프를 먼저 풀고 JSON Pointer 규칙을 적용한다.
+  private static decodeRefSegment(segment: string): string {
+    let decoded = segment;
+    try { decoded = decodeURIComponent(segment); } catch { /* 잘못된 %는 원문으로 찾는다. */ }
+    return decoded.replace(/~1/g, '/').replace(/~0/g, '~');
   }
 
   private static escapeXml(value: string): string {

@@ -25,6 +25,7 @@ describe('Extension storage commands', () => {
   let quickPicks: Array<(items: Array<{ profileName?: string; label: string }>) => unknown>;
   let inputs: string[];
   let configListeners: Array<(event: { affectsConfiguration(key: string): boolean }) => void>;
+  let focusWindow: (state: { focused: boolean }) => void;
   let configUpdate: (key: string, value: string) => Promise<void>;
   let panel: { flushes: number; reloads: number; opened: unknown[] };
 
@@ -80,6 +81,7 @@ describe('Extension storage commands', () => {
       },
       window: {
         createTreeView: treeView,
+        onDidChangeWindowState: (listener: typeof focusWindow) => { focusWindow = listener; return { dispose() {} }; },
         createStatusBarItem: () => ({ show() {}, dispose() {} }),
         registerWebviewPanelSerializer: () => ({ dispose() {} }),
         showErrorMessage: notify('error'), showWarningMessage: notify('warning'), showInformationMessage: notify('info'),
@@ -97,7 +99,7 @@ describe('Extension storage commands', () => {
         fire(value: unknown) { this.listeners.forEach(listener => listener(value)); } },
       TreeItem: class {}, ThemeIcon: class {}, ThemeColor: class {}, DataTransferItem: class {},
       TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
-      ConfigurationTarget: { Global: 1, Workspace: 2 }, StatusBarAlignment: { Left: 1 },
+      ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 }, StatusBarAlignment: { Left: 1 },
     };
     const loader = Module as unknown as { _load: (...args: unknown[]) => unknown };
     const originalLoad = loader._load;
@@ -243,6 +245,43 @@ describe('Extension storage commands', () => {
     settings.workspaceProfile = 'default';
     assert.deepStrictEqual(storage.getEnvironments(), []);
     assert.strictEqual(messages('warning').length, 1);
+  });
+
+  it('does not replace a profile that became active behind the backup confirmation', async () => {
+    storage.saveCollections([{ id: 'c', name: 'Backed up', items: [] }]);
+    selectedFiles = [writeInput('backup.json', storage.exportWorkspaceBackup('1.3.0'))];
+    settings.workspaceProfile = 'next';
+    storage.saveCollections([{ id: 'n', name: 'Next', items: [] }]);
+    settings.workspaceProfile = 'default';
+    onConfirm = () => { settings.workspaceProfile = 'next'; };
+    await run('importWorkspaceBackup');
+    assert.deepStrictEqual(storage.getCollections().map(({ name }) => name), ['Next']);
+    assert.deepStrictEqual([messages('info').length, messages('warning').length], [0, 2]);
+
+    settings.workspaceProfile = 'default'; onConfirm = () => {};
+    await run('importWorkspaceBackup');
+    assert.strictEqual(messages('info').length, 1, 'an unchanged profile still imports');
+  });
+
+  it('follows a profile renamed in another window and lets the old name be created again', async () => {
+    settings.workspaceProfile = 'team';
+    storage.saveCollections([{ id: 'c', name: 'Shared', items: [] }]);
+    other.renameWorkspaceProfile('team', 'platform');
+    focusWindow({ focused: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(settings.workspaceProfile, 'platform');
+    assert.deepStrictEqual(storage.listProfiles(), ['default', 'platform']);
+    assert.strictEqual(messages('info').length, 1);
+    focusWindow({ focused: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(messages('info').length, 1, 'only announced once');
+
+    quickPicks = [items => items.find(({ profileName }) => profileName === '__create__')];
+    inputs = ['team'];
+    await run('changeWorkspaceProfile');
+    assert.strictEqual(settings.workspaceProfile, 'team');
+    assert.deepStrictEqual(storage.getCollections(), []);
+    assert.deepStrictEqual(storage.listProfiles(), ['default', 'platform', 'team']);
   });
 
   const history = (id: string, pinned = false): HistoryEntry => ({ id, pinned, timestamp: 1, response: null,

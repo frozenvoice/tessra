@@ -177,7 +177,7 @@ Tessra는 계정, 동기화, 요금제 제약 없이 VS Code 안에서 빠르게
 - 실행 시점 스냅샷과 timing metadata 기반 history 저장
 - 고정 항목은 유지하면서 `tessra.historyMaxItems` 기준 자동 정리
 - 같은 컬렉션을 다시 가져와도 겹치는 ID를 새로 부여해 각각 편집·삭제할 수 있음
-- 두 VS Code 창에서 같은 프로필을 사용할 때 다른 창에서 바뀐 요청은 덮어쓰기 전에 묻고 다른 창의 탭을 보존. 변수 편집기와 기본 헤더 편집기를 두 창에서 동시에 수정하면 나중에 저장한 내용이 남음
+- 두 VS Code 창에서 같은 프로필을 사용할 때 다른 창에서 바뀐 요청은 덮어쓰기 전에 묻고 다른 창의 탭을 보존. 변수는 두 창의 변경을 합치고, 같은 변수를 양쪽에서 바꾸면 저장된 내용을 남기고 알림. 다른 창에서 바뀐 기본 헤더는 덮어쓰기 전에 묻고, 다른 창에서 이름을 바꾼 프로필은 새 이름으로 따라감
 - History view 제목 영역의 History Settings 액션으로 보존 개수 설정 바로 열기
 - 메서드/호스트 요약, 컬렉션/폴더 개수를 보여주는 더 촘촘한 사이드바 정보 밀도
 
@@ -239,6 +239,7 @@ pm.environment.set("sessionKey", String(body.key));
 - 클립보드 cURL 가져오기(`Tessra: Import cURL from Clipboard`) 및 여러 줄 cURL 줄 연속(`\`, PowerShell `` ` ``, CRLF/LF) 지원
 - OpenAPI 3.x / Swagger 2.0 JSON 및 안전 부분집합 YAML(`.yaml` / `.yml`) 가져오기 (앵커/별칭 및 외부 원격 `$ref` 차단)
 - YAML에 중복된 매핑 키가 있으면 해당 줄을 표시합니다. 중복을 수정한 뒤 다시 가져올 수 있습니다.
+- OpenAPI 예시 Body와 form 필드를 중첩된 `$ref`·`allOf`·`oneOf`·`anyOf` 스키마에서 생성
 - `/users/{userId}` 같은 OpenAPI path parameter는 `/users/{{userId}}` 형태의 Tessra placeholder로 가져오기
 - Tessra JSON collection import
 - 컬렉션, 환경, 기본 헤더, 변수, 활성 환경 상태를 묶은 Tessra 워크스페이스 백업 export / import

@@ -258,13 +258,57 @@ export class StorageService {
 
   /** 이름 변경 전에 고정된 프로필 이름을 현재 이름으로 해석한다. 옛 이름을 다시 활성화하면 별도 프로필로 취급한다. */
   private resolveRenamedProfile(profileName: string): string {
-    if (this.profileRenames.size === 0) { return profileName; }
-    const activeName = this.getWorkspaceProfileName();
+    const activeName = this.profileRenames.size > 0 ? this.getWorkspaceProfileName() : '';
     for (const [oldName, rename] of this.profileRenames) {
       if (activeName !== oldName) { rename.deactivated = true; }
-      else if (rename.deactivated) { this.profileRenames.delete(oldName); }
+      else if (rename.deactivated) {
+        this.profileRenames.delete(oldName);
+        this.releasePreviousProfileName(oldName);
+      }
     }
-    return this.profileRenames.get(profileName)?.newName ?? profileName;
+    return this.followRenamedProfile(this.profileRenames.get(profileName)?.newName ?? profileName);
+  }
+
+  /** 설정에 적힌 프로필이 다른 창에서 이름이 바뀌었으면 새 이름을, 아니면 설정 값을 반환한다. */
+  getCurrentWorkspaceProfileName(): string {
+    return this.resolveRenamedProfile(this.getWorkspaceProfileName());
+  }
+
+  // 폴더가 없어진 이름을 다른 프로필이 이전 이름으로 기록했으면 그 프로필을 따른다. 빈 폴더를 새로 만들지 않는다.
+  private followRenamedProfile(profileName: string): string {
+    if (profileName === StorageService.DEFAULT_PROFILE_NAME || fs.existsSync(this.resolveProfilePath(profileName))) { return profileName; }
+    const renamed = this.readProfileMetas().find(({ meta }) => meta.previousNames?.includes(profileName))?.meta.name;
+    if (!renamed) { return profileName; }
+    this.recordProfileRename(profileName, renamed);
+    return renamed;
+  }
+
+  /** 새 프로필이 이 이름을 쓸 수 있게 이전 이름 기록을 지운다. */
+  releasePreviousProfileName(profileName: string): void {
+    for (const { filePath, meta } of this.readProfileMetas()) {
+      if (!meta.previousNames?.includes(profileName)) { continue; }
+      this.writeJsonFile(filePath, { ...meta, previousNames: meta.previousNames.filter((name) => name !== profileName) });
+    }
+  }
+
+  // 손상된 프로필 정보는 건너뛴다. 해당 프로필을 실제로 사용할 때 별도로 경고한다.
+  private readProfileMetas(): Array<{ filePath: string; meta: { name: string; id?: string; previousNames?: string[] } }> {
+    const profilesRoot = path.join(this.rootStoragePath, StorageService.PROFILE_ROOT_DIR);
+    if (!fs.existsSync(profilesRoot)) { return []; }
+    return fs.readdirSync(profilesRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap((entry) => {
+      const filePath = path.join(profilesRoot, entry.name, StorageService.PROFILE_META_FILE);
+      try {
+        const meta = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+        if (typeof meta?.name !== 'string' || !meta.name) { return []; }
+        return [{ filePath, meta: { ...meta, previousNames: StorageService.readPreviousNames(meta.previousNames) } }];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  private static readPreviousNames(value: unknown): string[] {
+    return Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string') : [];
   }
 
   private getStoragePathForProfile(requestedName: string): string {
@@ -1686,7 +1730,10 @@ export class StorageService {
   }
 
   private getTabOwnership(profileName: string): Set<string> | undefined {
-    const currentName = this.resolveRenamedProfile(profileName);
+    return this.readTabOwnership(this.resolveRenamedProfile(profileName));
+  }
+
+  private readTabOwnership(currentName: string): Set<string> | undefined {
     const cached = this.tabOwnership.get(currentName);
     if (cached) { return cached; }
     const stored = this.workspaceState?.get<unknown>(StorageService.TAB_OWNERSHIP_KEY + currentName);
@@ -1881,7 +1928,7 @@ export class StorageService {
     }
 
     const metaPathOld = path.join(oldPath, StorageService.PROFILE_META_FILE);
-    const existingMeta = this.readJson<{ name?: string; id?: string }>(metaPathOld, {}, raw => {
+    const existingMeta = this.readJson<{ name?: string; id?: string; previousNames?: unknown }>(metaPathOld, {}, raw => {
       const meta = this.asObject(raw, 'Workspace profile');
       if (meta.name !== undefined && (typeof meta.name !== 'string' || meta.name !== oldName)) {
         throw new Error('Workspace profile identity does not match.');
@@ -1902,6 +1949,9 @@ export class StorageService {
       ...existingMeta,
       name: validatedNewName,
       id: existingMeta.id ?? randomUUID(),
+      // 옛 이름이 설정에 남은 다른 창이 이 프로필을 찾을 수 있게 한다.
+      previousNames: [...new Set([...StorageService.readPreviousNames(existingMeta.previousNames), oldName])]
+        .filter((name) => name !== validatedNewName),
     };
     const metaPathNew = path.join(newPath, StorageService.PROFILE_META_FILE);
     try {
@@ -1918,11 +1968,14 @@ export class StorageService {
     }
 
     this.recordProfileRename(oldName, validatedNewName);
+    // 이 이름이 다른 프로필의 이전 이름이기도 하면 이제는 이 프로필을 가리킨다.
+    try { this.releasePreviousProfileName(validatedNewName); }
+    catch { /* 이름 변경은 끝났다. 남은 기록은 이 프로필의 폴더가 있는 동안 쓰이지 않는다. */ }
     return { oldName, newName: validatedNewName, oldPath, newPath };
   }
 
   private recordProfileRename(oldName: string, newName: string): void {
-    const owned = this.getTabOwnership(oldName);
+    const owned = this.readTabOwnership(oldName);
     this.tabOwnership.delete(oldName);
     this.storeTabOwnership(oldName, undefined);
     for (const rename of this.profileRenames.values()) {

@@ -286,7 +286,7 @@ body{font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);col
 .ws-log{display:flex;flex-direction:column;gap:0;min-height:0}
 .ws-message{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;padding:6px 0;border:none;border-bottom:1px solid var(--vscode-panel-border,#444);border-radius:0;background:transparent;box-shadow:none}
 .ws-message.out,.ws-message.in{border-color:var(--vscode-panel-border,#444);background:transparent}
-.ws-message.system{border-style:solid;color:var(--vscode-descriptionForeground,#aaa)}
+.ws-message.system{color:var(--vscode-descriptionForeground,#aaa)}
 .ws-message-meta{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:56px}
 .ws-direction{font-size:11px;font-weight:600;letter-spacing:0;text-transform:none;font-family:var(--vscode-editor-font-family,monospace)}
 .ws-message.out .ws-direction{color:#61afef}

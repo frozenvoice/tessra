@@ -469,7 +469,9 @@ export class CurlService {
     } else if (req.bodyType === 'binary' && req.binaryFilePath) {
       parts.push(`--data-binary '@${CurlService.shellEscape(req.binaryFilePath)}'`);
     } else if (req.body) {
-      parts.push(`-d '${CurlService.shellEscape(req.body)}'`);
+      // -d는 @로 시작하는 값을 로컬 파일 경로로 읽는다. --data-raw는 항상 값 그대로 보낸다.
+      const dataFlag = req.body.startsWith('@') ? '--data-raw' : '-d';
+      parts.push(`${dataFlag} '${CurlService.shellEscape(req.body)}'`);
     }
 
     return parts.join(' \\\n  ');
@@ -802,9 +804,10 @@ export class CurlService {
         continue;
       }
       if (ch === '\\') {
-        const continuation = raw.slice(index).match(/^\\[ \t]*\r?\n[ \t]*/);
+        // 큰따옴표 안에서는 줄 연속만 사라지고 다음 줄의 공백은 본문이다.
+        const continuation = raw.slice(index).match(inDouble ? /^\\\r?\n/ : /^\\[ \t]*\r?\n[ \t]*/);
         if (continuation) {
-          out += ' ';
+          if (!inDouble) { out += ' '; }
           index += continuation[0].length;
           continue;
         }
@@ -1009,6 +1012,8 @@ export class CurlService {
 
     for (const char of input) {
       if (escape) {
+        // 큰따옴표 안의 백슬래시는 특수 문자 앞에서만 이스케이프다. "a\nb"의 백슬래시는 본문에 남는다.
+        if (inDouble && !'"\\$`'.includes(char)) { current += '\\'; }
         current += char;
         escape = false;
         continue;

@@ -320,12 +320,15 @@ export interface SaveEnvironmentVarsMessage {
   type: MessageType.SaveEnvironmentVars;
   envId: string;
   variables: KeyValue[];
+  /** 편집을 시작할 때 본 목록. 다른 창의 변경과 이 창의 편집을 구분한다. */
+  baseVariables?: KeyValue[];
   scopeToken?: string;
 }
 
 export interface SaveWorkspaceVariablesMessage {
   type: MessageType.SaveWorkspaceVariables;
   variables: KeyValue[];
+  baseVariables?: KeyValue[];
   scopeToken?: string;
 }
 

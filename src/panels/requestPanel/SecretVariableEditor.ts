@@ -5,6 +5,7 @@ import { StorageService, StoredVariableScope } from '../../services/StorageServi
 import { SecretVariableService } from '../../services/SecretVariableService';
 import { SecretVariableError, isSecretId } from '../../services/secretVariables';
 import { LocalizationService } from '../../services/LocalizationService';
+import { mergeVariables, sameVariable } from '../../services/variableMerge';
 import { ExecutionContext } from './executionContext';
 
 interface EditorAuthorization { scope: StoredVariableScope; context: ExecutionContext }
@@ -14,6 +15,8 @@ export interface SecretVariableEditorHost {
   isExecutionContextCurrent(context: ExecutionContext): boolean;
   postMessage(message: unknown): void;
   variablesChanged(environmentId: string | null): void;
+  /** 다른 곳에서도 바뀌어 저장된 값을 남긴 변수. */
+  variablesConflicted(keys: string[]): void;
 }
 
 /** 편집/보기 권한을 Webview 세대와 scope token에 묶고 값 입력은 native password UI를 쓴다. */
@@ -41,14 +44,19 @@ export class SecretVariableEditor {
     return { variables, scopeToken };
   }
 
-  save(message: { envId: string | null; scopeToken?: string; variables: unknown }): Promise<void> {
+  save(message: { envId: string | null; scopeToken?: string; variables: unknown; baseVariables?: unknown }): Promise<void> {
     return this.serial(async () => {
       const { scope } = this.authorize(message.scopeToken, message.envId);
       if (!Array.isArray(message.variables)) { throw new SecretVariableError('conflict'); }
-      const before = this.storage.getScopedVariables(scope);
-      const existing = new Map(before.filter((row) => row.id).map((row) => [row.id!, row]));
+      const before = this.storage.ensureVariableIds(scope);
+      const base = Array.isArray(message.baseVariables)
+        ? message.baseVariables.filter((row): row is KeyValue => Boolean(row) && typeof row === 'object' && isSecretId((row as KeyValue).id))
+        : before;
+      const rowById = (rows: readonly KeyValue[]) => new Map(rows.map((row) => [row.id!, row]));
+      const existing = rowById(before);
+      const known = rowById(base);
       const seen = new Set<string>();
-      const next: KeyValue[] = [];
+      const mine: KeyValue[] = [];
       for (const raw of message.variables) {
         if (!raw || typeof raw !== 'object') { throw new SecretVariableError('conflict'); }
         const row = raw as Partial<KeyValue>;
@@ -56,28 +64,39 @@ export class SecretVariableEditor {
         const id = row.id ?? randomUUID();
         if (!isSecretId(id) || seen.has(id)) { throw new SecretVariableError('invalid-id'); }
         seen.add(id);
-        const source = existing.get(id);
-        if (source?.secretRef || source?.secretPendingRef) {
-          if (row.secretRef?.id !== source.secretRef?.id || row.secretPendingRef?.id !== source.secretPendingRef?.id || row.value !== '') {
-            throw new SecretVariableError('conflict', source.key);
-          }
-          next.push({ ...source, key: row.key, enabled: row.enabled });
-        } else {
-          if (row.secretRef || row.secretPendingRef) { throw new SecretVariableError('conflict', row.key); }
-          if (row.key) { next.push({ id, key: row.key, value: row.value, enabled: row.enabled }); }
+        // 편집기는 비밀 참조와 값을 바꿀 수 없다. 편집을 시작할 때 본 참조와 다르면 거부한다.
+        const source = known.get(id) ?? existing.get(id);
+        if (row.secretRef?.id !== source?.secretRef?.id || row.secretPendingRef?.id !== source?.secretPendingRef?.id) {
+          throw new SecretVariableError('conflict', source?.key ?? row.key);
+        }
+        const protectedRow = Boolean(row.secretRef || row.secretPendingRef);
+        if (protectedRow && row.value !== '') { throw new SecretVariableError('conflict', row.key); }
+        if (protectedRow || row.key) {
+          mine.push({ id, key: row.key, value: row.value, enabled: row.enabled,
+            ...(row.secretRef ? { secretRef: { id: row.secretRef.id } } : {}),
+            ...(row.secretPendingRef ? { secretPendingRef: { id: row.secretPendingRef.id } } : {}) });
         }
       }
-      if (before.some((row) => (row.secretRef || row.secretPendingRef) && !seen.has(row.id!))) {
+      if (before.some((row) => (row.secretRef || row.secretPendingRef) && !seen.has(row.id!)
+        && Boolean(known.get(row.id!)?.secretRef || known.get(row.id!)?.secretPendingRef))) {
         throw new SecretVariableError('conflict');
       }
-      const equal = before.length === next.length && before.every((row, index) => {
-        const candidate = next[index];
-        return row.id === candidate.id && row.key === candidate.key && row.enabled === candidate.enabled && row.value === candidate.value
-          && row.secretRef?.id === candidate.secretRef?.id && row.secretPendingRef?.id === candidate.secretPendingRef?.id;
+
+      // 다른 창이나 스크립트가 그 사이에 바꾼 행은 유지하고 이 편집기에서 바꾼 행만 적용한다.
+      const { rows, conflicts } = mergeVariables(base, mine, before, 'current');
+      const next = rows.map((row) => {
+        const source = existing.get(row.id!);
+        // 비밀 참조와 보류 중인 원문은 항상 저장된 행에서 가져온다.
+        return source?.secretRef || source?.secretPendingRef ? { ...source, key: row.key, enabled: row.enabled } : row;
       });
-      if (equal) { return; }
-      this.storage.compareAndSaveScopedVariables(scope, before, next);
-      this.host.variablesChanged(scope.environmentId);
+      const matches = (left: KeyValue[], right: KeyValue[]) => left.length === right.length
+        && left.every((row, index) => row.id === right[index].id && sameVariable(row, right[index]));
+      const changed = !matches(before, next);
+      if (changed) { this.storage.compareAndSaveScopedVariables(scope, before, next); }
+      if (conflicts.length > 0) {
+        this.host.variablesConflicted(conflicts.map((id) => (existing.get(id) ?? known.get(id))?.key ?? '').filter(Boolean));
+      }
+      if (changed || !matches(mine, next)) { this.host.variablesChanged(scope.environmentId); }
     });
   }
 

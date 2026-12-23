@@ -12,6 +12,8 @@ let envAutoSavedTimer = null;
 let refreshingEnvironmentRows = false;
 let envEditorScope = 'environment';
 let envEditorScopeToken = null;
+// 이 편집기가 마지막으로 받거나 보낸 목록. 다른 창의 변경과 여기에서 한 편집을 구분하는 기준이다.
+let envBaseVariables = [];
 let pendingSecretReveal = null;
 let secretRevealTimer = null;
 
@@ -178,7 +180,7 @@ function hideEnvironmentEditor() {
 }
 
 // 저장 결과가 되돌아온 갱신이면 바뀐 행만 교체한다. 전체를 다시 그리면 다음 칸에 입력하던 값과 포커스가 사라진다.
-function reconcileEnvironmentVariableRows(variables, hasPendingEdits) {
+function reconcileEnvironmentVariableRows(variables) {
   var rows = Array.from(envVarRows.querySelectorAll('.env-variable-row'));
   var secretId = function(reference) { return reference ? reference.id : ''; };
   var next = variables.map(function(variable) {
@@ -191,18 +193,31 @@ function reconcileEnvironmentVariableRows(variables, hasPendingEdits) {
     var sameValues = !!row && row.querySelector('.js-env-key').value === (variable.key || '') &&
       (isProtected || row.querySelector('.js-env-value').value === (variable.value || '')) &&
       (row.querySelector('input[type="checkbox"]').checked === (variable.enabled !== false));
-    return sameSecret && (sameValues || hasPendingEdits) ? row : createEnvironmentVariableRow(variable);
+    return sameSecret && sameValues ? row : createEnvironmentVariableRow(variable);
   });
   rows.forEach(function(row) {
     if (next.indexOf(row) >= 0) return;
     var replaced = variables.some(function(variable) { return variable.id === row.dataset.variableId; });
     // 아직 키를 입력하지 않은 새 행은 저장되지 않으므로 host 목록에 없어도 유지한다.
-    var isDraft = row.dataset.protected !== '1' && (hasPendingEdits || !row.querySelector('.js-env-key').value);
+    var isDraft = row.dataset.protected !== '1' && !row.querySelector('.js-env-key').value;
     if (!replaced && isDraft) next.push(row);
     else row.remove();
   });
   next.forEach(function(row, index) {
     if (envVarRows.children[index] !== row) envVarRows.insertBefore(row, envVarRows.children[index] || null);
+  });
+}
+
+// 저장 전 편집이 있으면 편집한 행은 남기고 나머지만 받은 내용으로 바꾼다.
+function mergePendingEnvironmentRows(received) {
+  var merged = TessraClientRuntime.mergeVariables(envBaseVariables, collectEnvironmentVariables(), received, 'mine');
+  var receivedById = new Map(received.map(function(item) { return [item.id, item]; }));
+  // 양쪽에서 바꾼 행은 이전 기준을 남겨 저장할 때 host가 충돌을 알릴 수 있게 한다.
+  var conflictBase = envBaseVariables.filter(function(item) { return merged.conflicts.indexOf(item.id) >= 0; });
+  envBaseVariables = received.filter(function(item) { return merged.conflicts.indexOf(item.id) < 0; }).concat(conflictBase);
+  return merged.rows.map(function(row) {
+    var saved = receivedById.get(row.id);
+    return saved && (saved.secretRef || saved.secretPendingRef) ? Object.assign({}, saved, { key: row.key, enabled: row.enabled }) : row;
   });
 }
 
@@ -219,10 +234,12 @@ function setEnvironmentEditorData(envId, envName, variables, scopeToken, scope) 
   editingEnvId = envId || null;
   envEditorEnvName = envName || null;
   var items = Array.isArray(variables) ? variables : [];
+  if (hasPendingEdits) items = mergePendingEnvironmentRows(items);
+  else envBaseVariables = items;
   envEditorRowCount = canEditEnvironmentVariables() ? items.length : 0;
   if (envEditorScope === 'environment') envEditorVariableCount = envEditorRowCount;
   if (sameEditorTarget && canEditEnvironmentVariables()) {
-    withEnvironmentRowRefresh(function() { reconcileEnvironmentVariableRows(items, hasPendingEdits); });
+    withEnvironmentRowRefresh(function() { reconcileEnvironmentVariableRows(items); });
   }
   else renderEnvironmentVariableRows(canEditEnvironmentVariables() ? items : []);
   var workspaceNote = document.getElementById('workspaceVariablesNote');
@@ -296,8 +313,8 @@ function envAutoSave() {
   envSaveTimer = null;
   if (!canEditEnvironmentVariables()) return;
   const vars = collectEnvironmentVariables();
-  vscode.postMessage({ type: envEditorScope === 'workspace' ? 'saveWorkspaceVariables' : 'saveEnvironmentVars', envId: editingEnvId, scopeToken: envEditorScopeToken, variables: vars });
-  
+  vscode.postMessage({ type: envEditorScope === 'workspace' ? 'saveWorkspaceVariables' : 'saveEnvironmentVars', envId: editingEnvId, scopeToken: envEditorScopeToken, variables: vars, baseVariables: envBaseVariables });
+  envBaseVariables = vars;
   envDirtyDot.classList.remove('show');
   envAutoSaved.classList.add('show');
   clearTimeout(envAutoSavedTimer);

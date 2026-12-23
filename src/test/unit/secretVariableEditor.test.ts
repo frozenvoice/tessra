@@ -45,7 +45,7 @@ describe('SecretVariableEditor authorization', () => {
     let rows: KeyValue[] = [variable]; let generation = 0; let stored = 'synthetic-secret-editor-value';
     let readGate: Promise<void> | undefined;
     const scope: SecretVariableScope = { profileName: 'default', profileId: randomUUID(), environmentId: 'env' };
-    const messages: unknown[] = []; const changes: Array<string | null> = [];
+    const messages: unknown[] = []; const changes: Array<string | null> = []; const conflicts: string[][] = [];
     const repository = { getVariables: () => structuredClone(rows), compareAndSave(_scope: SecretVariableScope, before: KeyValue[], next: KeyValue[]) {
       assert.deepStrictEqual(rows, before); rows = structuredClone(next);
     } };
@@ -56,9 +56,9 @@ describe('SecretVariableEditor authorization', () => {
     const editor: SecretVariableEditor = new EditorCtor(storage, service, {
       captureExecutionContext: () => ({ profileName: scope.profileName, environmentId: scope.environmentId, generation, profileId: scope.profileId }),
       isExecutionContextCurrent: (context) => context.generation === generation,
-      postMessage: (message) => { messages.push(message); }, variablesChanged: (id) => { changes.push(id); },
+      postMessage: (message) => { messages.push(message); }, variablesChanged: (id) => { changes.push(id); }, variablesConflicted: (keys) => { conflicts.push(keys); },
     });
-    return { editor, scope, variable, rows: () => structuredClone(rows), messages, changes,
+    return { editor, scope, variable, rows: () => structuredClone(rows), replace: (next: KeyValue[]) => { rows = structuredClone(next); }, messages, changes, conflicts,
       invalidate: () => { generation++; editor.invalidate(); }, gate: (gate: Promise<void>) => { readGate = gate; } };
   }
   const code = (expected: string) => (error: unknown) => error instanceof SecretVariableError && error.code === expected;
@@ -88,6 +88,67 @@ describe('SecretVariableEditor authorization', () => {
     assert.strictEqual(f.rows()[0].key, 'renamed'); assert.strictEqual(f.rows()[0].enabled, false);
     assert.strictEqual(f.rows()[0].value, 'synthetic-pending-original');
     assert.deepStrictEqual(f.rows()[0].secretPendingRef, f.variable.secretPendingRef);
+  });
+
+  describe('edits made while another window saves the same list', () => {
+    const plain = (key: string, value: string): KeyValue => ({ id: randomUUID(), key, value, enabled: true });
+    async function shared() {
+      const f = fixture(); const [host, port] = [plain('host', 'a'), plain('port', '1')];
+      f.replace([f.variable, host, port]);
+      const data = await f.editor.data('env');
+      const [secret] = data.variables.map(({ id, key, value, enabled, secretRef }) => ({ id, key, value, enabled, secretRef }));
+      const base = [secret, host, port];
+      const save = (variables: KeyValue[]) => f.editor.save({ envId: 'env', scopeToken: data.scopeToken, variables, baseVariables: base });
+      return { f, secret, host, port, base, save };
+    }
+
+    it('writes nothing for an untouched list and refreshes the outdated editor', async () => {
+      const { f, base, port, host, save } = await shared();
+      const elsewhere = [f.variable, { ...host, value: 'b' }, port, plain('added', 'x')];
+      f.replace(elsewhere);
+      await save(base);
+      assert.deepStrictEqual(f.rows(), elsewhere);
+      assert.deepStrictEqual([f.changes, f.conflicts], [['env'], []]);
+    });
+
+    it('applies only the rows changed here, including deletions and new rows', async () => {
+      const { f, secret, host, port, save } = await shared();
+      const [added, mine] = [plain('added', 'x'), plain('mine', 'y')];
+      f.replace([f.variable, { ...host, value: 'b' }, added, port]);
+      await save([{ ...secret, key: 'renamed' }, host, mine]);
+      assert.deepStrictEqual(f.rows().map(({ key, value }) => [key, value]), [['renamed', ''], ['host', 'b'], ['added', 'x'], ['mine', 'y']]);
+      assert.deepStrictEqual(f.rows()[0].secretRef, f.variable.secretRef);
+      assert.deepStrictEqual(f.conflicts, []);
+    });
+
+    it('keeps the saved value and reports a row changed in both places', async () => {
+      const { f, secret, host, port, save } = await shared();
+      f.replace([f.variable, { ...host, value: 'theirs' }, port]);
+      await save([secret, { ...host, value: 'mine' }, { ...port, value: '2' }]);
+      assert.deepStrictEqual(f.rows().map(({ value }) => value), ['', 'theirs', '2']);
+      assert.deepStrictEqual(f.conflicts, [['host']]);
+    });
+
+    it('never restores plaintext over a variable protected elsewhere, whether edited or deleted here', async () => {
+      for (const edit of ['value', 'delete', 'none']) {
+        const { f, secret, host, port, save } = await shared();
+        const protectedHost = { id: host.id, key: 'host', value: '', enabled: true, secretRef: { id: randomUUID() } };
+        f.replace([f.variable, protectedHost, port]);
+        await save(edit === 'delete' ? [secret, port] : [secret, edit === 'value' ? { ...host, value: 'plain' } : host, port]);
+        assert.deepStrictEqual(f.rows()[1], protectedHost);
+        assert.strictEqual(f.conflicts.length, edit === 'none' ? 0 : 1);
+      }
+    });
+
+    it('cannot introduce or alter a secret reference through the supplied base list', async () => {
+      const { f, host, port, save, secret } = await shared(); const before = f.rows();
+      const forged = { ...plain('forged', ''), secretRef: { id: randomUUID() } };
+      await assert.rejects(save([secret, host, port, forged]), code('conflict'));
+      await assert.rejects(save([host, port]), code('conflict'));
+      const token = (await f.editor.data('env')).scopeToken;
+      await f.editor.save({ envId: 'env', scopeToken: token, variables: [secret, host, port, { ...forged, key: 'x' }], baseVariables: [secret, host, port, forged] });
+      assert.deepStrictEqual(f.rows(), before);
+    });
   });
 
   it('suppresses explicit reveal completion after profile generation invalidation', async () => {

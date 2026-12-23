@@ -21,6 +21,21 @@ describe('URL 쿼리 원문 보존', () => {
     assert.strictEqual(serializeQuery([pairs[0], { key: 'page', value: '2' }]), 'q=%B0%A1&page=2');
   });
 
+  it('UTF-8이 아닌 %XX와 섞인 단독 %만 %25로 바꾼다', () => {
+    const [pair] = parseQueryString('q=%B0%A1+100%');
+    assert.strictEqual(pair.value, '%B0%A1 100%');
+    assert.strictEqual(serializeQuery([pair]), 'q=%B0%A1%20100%25');
+    assert.strictEqual(roundTrip('https://e.test/s?q=%B0%A1100%&page=1'), 'https://e.test/s?q=%B0%A1100%25&page=1');
+  });
+
+  it('단독 %가 있어도 나머지 %XX는 한 번만 디코딩하고 인코딩한다', () => {
+    const [pair] = parseQueryString('q=%EA%B0%80+50%&r=1');
+    assert.strictEqual(pair.value, '가 50%');
+    assert.strictEqual(serializeQuery([pair]), 'q=%EA%B0%80%2050%25');
+    // 사용자가 Params에 직접 쓴 %41은 글자 그대로 보낸다.
+    assert.strictEqual(serializeQuery([{ key: 'q', value: '100% %41' }]), 'q=100%25%20%2541');
+  });
+
   it('새 값은 인코딩하고 {{변수}}는 남긴다', () => {
     assert.strictEqual(
       serializeQuery([{ key: 'rate', value: '100%' }, { key: '이름', value: '{{name}} & co' }]),

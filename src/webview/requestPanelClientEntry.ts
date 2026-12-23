@@ -5,6 +5,7 @@ import * as responseFormatting from './client/responseFormatting';
 import * as serialization from './client/serialization';
 import * as tabState from './client/tabState';
 import * as utils from './client/utils';
+import { mergeVariables } from '../services/variableMerge';
 
 export const TessraClientRuntime = Object.freeze({
   ...serialization,
@@ -14,6 +15,7 @@ export const TessraClientRuntime = Object.freeze({
   ...messages,
   ...responseFormatting,
   ...utils,
+  mergeVariables,
 });
 
 Object.assign(globalThis, {

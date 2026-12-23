@@ -68,7 +68,7 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 - 실행 시점 스냅샷과 timing metadata 기반 history 저장
 - 더 촘촘한 사이드바 설명 정보와 컬렉션 / 폴더 개수 표시
 - 가져온 컬렉션·환경 ID가 저장소와 겹치면 새로 부여한다 (`src/providers/importedIdentity.ts`). 보존 개수는 고정하지 않은 항목만 센다.
-- 두 창 동시 사용: 요청을 연 뒤 저장본이 바뀌었으면 덮어쓰기 전에 묻고, 읽은 뒤 바뀐 collections/environments/default-headers/variables 파일의 저장은 거부한다. 다른 창의 탭은 `tab-state.json`에 보존하며 소유 구분용 내용 해시만 `workspaceState`의 `tessra.tabOwnership.*`에 둔다. 변수·기본 헤더 편집기를 두 창에서 동시에 수정하면 나중 저장이 남는다.
+- 두 창 동시 사용: 요청을 연 뒤 저장본이 바뀌었으면 덮어쓰기 전에 묻고, 읽은 뒤 바뀐 collections/environments/default-headers/variables 파일의 저장은 거부한다. 다른 창의 탭은 `tab-state.json`에 보존하며 소유 구분용 내용 해시만 `workspaceState`의 `tessra.tabOwnership.*`에 둔다. 변수 편집기는 편집을 시작할 때 본 목록을 기준으로 두 창의 변경을 합치고 같은 변수의 충돌은 저장본을 남기고 알린다 (`src/services/variableMerge.ts`, host·Webview 공용). 다른 창에서 바뀐 기본 헤더는 덮어쓰기 전에 묻는다. 이름을 바꾼 프로필은 `profile.json`의 `previousNames`로 찾아 다른 창의 설정도 새 이름으로 맞춘다.
 - 트리 항목이 필요한 명령은 `commandPalette`에서 숨기고 인자 없이 실행되면 안내만 표시한다.
 
 ### Response Viewer
@@ -113,7 +113,7 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 ### Import / Export
 - warning을 포함한 cURL import (`--json`, Bash `$'…'`, 스킴 없는 URL의 `http://` 적용, 쿼리 원문 보존)
 - Copy as cURL
-- OpenAPI import와 path parameter placeholder 변환
+- OpenAPI import와 path parameter placeholder 변환. 예시 Body·form 필드는 중첩 `$ref`·`allOf`·`oneOf`·`anyOf`를 따라가며 순환·깊이·노드 수를 제한한다
 - Tessra JSON collection import
 - Tessra workspace backup import는 파일 교체 전 기존 5파일의 바이트·부재 상태를 기록한다. 교체 중 종료되면 다음 프로필 접근에서 원본을 복구한다. 복구 자체가 중단되면 원본이 유효하고 기록한 소유자가 종료했음을 확인한 뒤 자동 재개한다. 이전 형식의 빈 잠금·소유자 확인 불가·복구 원본 부재는 남은 파일과 사전 백업 확인 조치를 표시한다. 복구 첫 쓰기 전에 모든 원본의 JSON·구조를 검증하며 불완전한 복구 원본은 보존한다. 복원한 컬렉션 안의 스크립트는 요청 탭에서 다시 신뢰해야 한다.
 - Postman collection import / export (컬렉션·폴더 상속 인증 적용, 미지원 인증과 컬렉션·폴더 스크립트는 경고)

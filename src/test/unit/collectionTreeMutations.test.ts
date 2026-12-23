@@ -102,12 +102,26 @@ describe('Collection tree mutations', () => {
   }
 
   for (const operation of ['renameEnvironment', 'deleteEnvironment'] as const) {
-    it(`keeps both environments when ${operation} targets an ambiguous imported environment ID`, async () => {
-      const first = { id: 'shared-env', name: 'First', variables: [] };
-      const second = { ...first, name: 'Selected' };
-      storage.saveEnvironments([first, second]);
-      await environments[operation](second);
-      assert.deepStrictEqual(storage.getEnvironments(), [first, second]);
+    for (const index of [0, 1]) {
+      it(`${operation} changes only copy ${index} of environments that share an imported ID`, async () => {
+        const copies = ['First', 'Second'].map(name => ({ id: 'shared-env', name, variables: [] }));
+        storage.saveEnvironments(copies);
+        environments.activeEnvId = 'shared-env';
+        await environments[operation](storage.getEnvironments()[index]);
+        const other = copies[1 - index];
+        const saved = storage.getEnvironments();
+        assert.deepStrictEqual(saved.filter(({ name }) => name === other.name), [other]);
+        assert.strictEqual(saved.length, operation === 'deleteEnvironment' ? 1 : 2);
+        // 첫 번째 사본이 활성 환경으로 쓰인다. 다른 사본을 지워도 활성 상태는 그대로다.
+        assert.strictEqual(environments.activeEnvId, operation === 'deleteEnvironment' && index === 0 ? null : 'shared-env');
+      });
+    }
+
+    it(`keeps every copy when ${operation} selected an outdated copy of a shared environment ID`, async () => {
+      const copies = ['First', 'Second'].map(name => ({ id: 'shared-env', name, variables: [] }));
+      storage.saveEnvironments(copies);
+      await environments[operation]({ ...copies[1], name: 'Changed elsewhere' });
+      assert.deepStrictEqual(storage.getEnvironments(), copies);
     });
   }
 

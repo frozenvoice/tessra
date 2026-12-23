@@ -1,5 +1,6 @@
 import * as assert from 'assert';
 import * as vm from 'vm';
+import { mergeVariables } from '../../services/variableMerge';
 import { getRequestPanelEnvironmentClientScript, getRequestPanelEnvironmentBindingsScript } from '../../panels/requestPanel/requestPanelEnvironmentClientScript';
 
 const SYNTHETIC_SECRET = 'synthetic-ui-secret-NEVER-PERSIST-7345';
@@ -32,7 +33,7 @@ function setup(rows = [row().result]) {
     querySelectorAll: (selector: string) => selector.includes('[data-protected="1"]') ? rows.filter(r => r.dataset.protected === '1') : rows,
     children: rows, replaceChildren() {}, appendChild() {}, insertBefore() {},
   };
-  const context = vm.createContext({ envVarRows,
+  const context = vm.createContext({ envVarRows, TessraClientRuntime: { mergeVariables },
     envEditor: { classList: { contains: () => false, add() {}, remove() {} } },
     envDirtyDot: { classList: { remove() {}, add() {} } }, envAutoSaved: { classList: { remove() {}, add() {} } },
     envEditorName: null, envEditorVarCount: null, addEnvVarBtn: null,
@@ -206,8 +207,47 @@ describe('Secret variable Webview boundary', () => {
     vm.runInContext('envAutoSave()', context);
     assert.strictEqual((messages[0] as { scopeToken: string }).scopeToken, 'view-3');
 
+    // 저장 대기 중에도 고치지 않은 행의 외부 변경·추가·삭제는 반영하고, 양쪽에서 고친 행은 이전 기준과 함께 보낸다.
+    host.inputs['.js-env-value'].value = 'mine';
+    vm.runInContext('envSaveTimer = 99', context);
+    load([{ id: 'v1', key: 'host', value: 'theirs' }, { id: 'v5', key: 'new', value: '1' }], 'view-3b');
+    assert.deepStrictEqual(rows.map((item) => item.inputs['.js-env-value'].value), ['mine', '1', 'typing']);
+    assert.strictEqual(rows[0], host);
+    vm.runInContext('envAutoSave()', context);
+    const sent = messages[messages.length - 1] as unknown as { variables: Array<{ value: string }>; baseVariables: Array<{ id: string; value: string }> };
+    assert.deepStrictEqual(Array.from(sent.variables, ({ value }) => value), ['mine', '1']);
+    assert.strictEqual(sent.baseVariables.find(({ id }) => id === 'v1')?.value, 'a-typed');
+
+    // 삭제한 행은 기준 목록에 남겨 보내 host가 다른 창에서 추가한 행으로 보지 않게 한다.
+    rows.splice(1, 1);
+    vm.runInContext('envAutoSave()', context);
+    const deleted = messages[messages.length - 1] as unknown as typeof sent;
+    assert.strictEqual(deleted.variables.length, 1);
+    assert.ok(deleted.baseVariables.some(({ id }) => id === 'v5'));
+
     // 저장 대기 중이 아니면 외부 변경을 반영한다.
     load([{ id: 'v1', key: 'host', value: 'external' }], 'view-4');
     assert.strictEqual(rows[0].inputs['.js-env-value'].value, 'external');
+
+    // 저장을 기다리는 중에 다른 환경이나 workspace 변수로 바뀌면 이전 환경에 저장하고 새 목록과 섞지 않는다.
+    vm.runInContext("renderEnvironmentVariableRows = replaceRows", Object.assign(context, {
+      replaceRows: (variables: Array<{ id: string; key: string; value: string }>) => {
+        rows.splice(0, rows.length, ...variables.map((variable) => fakeRow(variable.id, variable.key, variable.value)));
+      },
+    }));
+    for (const [envId, scope] of [['env-b', 'environment'], [null, 'workspace']] as const) {
+      const previous = vm.runInContext('editingEnvId', context) as string;
+      rows[0].inputs['.js-env-value'].value = 'pending edit';
+      vm.runInContext('envSaveTimer = 99', context);
+      const list = [{ id: `row-${scope}`, key: 'only', value: scope }];
+      vm.runInContext(`setEnvironmentEditorData(${JSON.stringify(envId)}, 'Next', ${JSON.stringify(list)}, 'next-${scope}', '${scope}')`, context);
+      const flushed = messages[messages.length - 1] as unknown as typeof sent & { envId: string };
+      assert.strictEqual(flushed.envId, previous);
+      assert.strictEqual(flushed.variables[0].value, 'pending edit');
+      assert.deepStrictEqual(rows.map((item) => item.inputs['.js-env-value'].value), [scope]);
+      vm.runInContext('envAutoSave()', context);
+      const next = messages[messages.length - 1] as unknown as typeof sent;
+      assert.deepStrictEqual(Array.from(next.baseVariables, ({ id }) => id), [`row-${scope}`]);
+    }
   });
 });

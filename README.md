@@ -176,7 +176,7 @@ App-generated request metadata, history, code copies, diagnostics, and script lo
 - History snapshots store the executed request state plus timing metadata
 - History pruning via `tessra.historyMaxItems`, with pinned entries preserved
 - Importing the same collection again assigns new IDs where they collide, so each copy can be edited and deleted
-- When two VS Code windows use the same profile, saving a request that changed in the other window asks before overwriting, and the other window's tabs are kept. Editing variables or default headers in both windows at once keeps the last save
+- When two VS Code windows use the same profile, saving a request that changed in the other window asks before overwriting, and the other window's tabs are kept. Variable edits from both windows are merged; if both change the same variable, the saved version stays and Tessra tells you. Default headers changed in the other window ask before overwriting, and a profile renamed there is followed under its new name
 - History Settings action from the History view opens the retention setting directly
 - Denser sidebar rows with method/host summaries and collection/folder item counts
 
@@ -237,6 +237,7 @@ Then use `{{sessionKey}}` in request 2.
 - Copy as cURL
 - cURL import from Clipboard (`Tessra: Import cURL from Clipboard`) or Command Palette input with multiline continuation support (Bash `\`, PowerShell `` ` ``, CRLF/LF)
 - OpenAPI 3.x / Swagger 2.0 JSON and safe-subset YAML (`.yaml` / `.yml`) import (anchors/aliases and external remote `$ref` excluded)
+- OpenAPI example bodies and form fields follow nested `$ref`, `allOf`, `oneOf` and `anyOf` schemas
 - OpenAPI path parameters such as `/users/{userId}` import as Tessra placeholders like `/users/{{userId}}`
 - YAML import reports the line of a duplicate mapping key so you can correct it before importing.
 - Tessra JSON collection import
