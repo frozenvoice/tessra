@@ -118,7 +118,7 @@ describe('Webview TypeScript modularization & composed script integrity', () => 
       localizedStrings: '{}',
       dateLocale: 'en-US',
       displayLanguage: 'en',
-      requestPanelTheme: 'default',
+      requestTabLayout: 'vertical',
       sessionId: 'syntax-check',
       profileName: 'default',
     });

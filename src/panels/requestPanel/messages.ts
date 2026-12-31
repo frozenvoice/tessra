@@ -25,6 +25,7 @@ export const INCOMING_WEBVIEW_MESSAGE_TYPES = new Set<string>([
   MessageType.OpenDefaultHeaders,
   MessageType.SwitchEnvironment,
   MessageType.ChangeWorkspaceProfile,
+  MessageType.SetRequestTabLayout,
   MessageType.OpenResponseUrl,
   MessageType.OpenGuide,
   MessageType.FlushedTabState,

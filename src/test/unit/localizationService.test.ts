@@ -21,10 +21,6 @@ describe('LocalizationService source', () => {
       source,
       /export const SUPPORTED_DISPLAY_LANGUAGES = \[\s*'en',\s*'ko',\s*'ja',\s*\] as const;/
     );
-    assert.match(
-      source,
-      /export const SUPPORTED_REQUEST_PANEL_THEMES = \[\s*'default',\s*'minimal-cool',\s*'product',\s*'bold-color',\s*\] as const;/
-    );
   });
 
   it('keeps body conversion confirm copy translated for every supported language', () => {
@@ -307,20 +303,17 @@ describe('LocalizationService source', () => {
     }
   });
 
-  it('keeps request-panel theme picker guidance translated for every supported language', () => {
+  it('keeps request tab layout labels translated for every supported language', () => {
     const keys = [
-      'picker.selectRequestPanelTheme',
-      'info.requestPanelThemeUpdated',
+      'webview.useVerticalTabs',
+      'webview.useHorizontalTabs',
+      'webview.closeBelow',
     ];
 
     for (const key of keys) {
       const matches = source.match(new RegExp(`'${key.replace(/\./g, '\\.')}'\\s*:`, 'g')) ?? [];
       assert.strictEqual(matches.length, 3, `${key} should exist for every supported language`);
     }
-
-    assert.match(source, /const REQUEST_PANEL_THEME_LABELS: Record<RequestPanelTheme, Record<DisplayLanguage, string>> = \{/);
-    assert.match(source, /public static getRequestPanelTheme\(\): RequestPanelTheme \{/);
-    assert.match(source, /public static getRequestPanelThemeLabel\(/);
   });
 
   it('keeps storage corruption warnings translated for every supported language', () => {

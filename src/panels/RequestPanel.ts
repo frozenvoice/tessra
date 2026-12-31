@@ -44,6 +44,7 @@ import {
   shouldQueueWebviewMessage,
 } from './requestPanel/messages';
 import { getRequestPanelHtml } from './requestPanel/requestPanelHtml';
+import { getConfiguredRequestTabLayout, saveRequestTabLayout } from './requestPanel/requestTabLayoutSetting';
 import { ExecutionContext } from './requestPanel/executionContext';
 import { SecretVariableService, SecretVariableView } from '../services/SecretVariableService';
 import { SecretRedactor } from '../services/secretVariables';
@@ -129,9 +130,9 @@ export class RequestPanel {
         timing: RequestTiming | undefined,
         context: ExecutionContext
       ) => {
-        if (this.isExecutionContextCurrent(context)) { this.saveToHistory(request, response, timing); }
+        if (this.isExecutionContextCurrent(context)) { this.saveToHistory(request, response, timing, context); }
       },
-      refreshHistory: () => RequestPanel.historyProvider.refresh(),
+      refreshHistory: () => this.refreshHistory(),
     };
     this.requestExecutor = new RequestExecutor(this.httpService, executionHost);
     this.collectionRunner = new CollectionRunner(this.httpService, executionHost);
@@ -290,15 +291,22 @@ export class RequestPanel {
     }
 
     const displayLanguage = LocalizationService.getDisplayLanguage();
-    const requestPanelTheme = LocalizationService.getRequestPanelTheme();
     this.postMessage({
       type: MessageType.UpdateLocalization,
       displayLanguage,
       strings: LocalizationService.getStrings(displayLanguage),
       dateLocale: LocalizationService.getDateLocale(displayLanguage),
-      requestPanelTheme,
       allowInsecureCertificates: this.getAllowInsecureCertificates(),
     });
+  }
+
+  /** 화면 문구 갱신과 달리 입력 요소를 다시 그리지 않도록 배치만 따로 보낸다. */
+  public static refreshRequestTabLayout(): void {
+    RequestPanel.currentPanel?.sendRequestTabLayout();
+  }
+
+  private sendRequestTabLayout(): void {
+    this.postMessage({ type: MessageType.UpdateRequestTabLayout, layout: getConfiguredRequestTabLayout() });
   }
 
   public newTab() {
@@ -489,6 +497,8 @@ export class RequestPanel {
       this.updateActiveEnv(RequestPanel.environmentProvider.getActiveEnvironmentName());
       this.sendDefaultHeadersToWebview(false);
       this.flushPendingWebviewMessages();
+      // 다시 만들어진 Webview는 패널을 처음 열 때의 배치로 시작한다.
+      this.sendRequestTabLayout();
       return;
     }
     switch (message.type) {
@@ -698,6 +708,10 @@ export class RequestPanel {
       case MessageType.SwitchEnvironment:
         await vscode.commands.executeCommand('tessra.switchEnvironment');
         break;
+      case MessageType.SetRequestTabLayout:
+        try { await saveRequestTabLayout(message.layout); }
+        catch (error) { this.sendRequestTabLayout(); throw error; }
+        break;
       case MessageType.ChangeWorkspaceProfile:
         await vscode.commands.executeCommand('tessra.changeWorkspaceProfile');
         break;
@@ -822,21 +836,43 @@ export class RequestPanel {
     }
   }
 
+  private static readonly historySaveWarnings = new WeakSet<ExecutionContext>();
+
+  private refreshHistory(): void {
+    try { RequestPanel.historyProvider.refresh(); }
+    catch {
+      // 다른 창의 백업 가져오기처럼 저장소를 읽을 수 없는 동안이다. 목록은 다음 갱신 때 맞춰지며,
+      // 여기서 던지면 이미 받은 응답이 실패로 바뀌고 러너가 중단된다.
+    }
+  }
+
   private saveToHistory(
     request: Request,
     response: { status: number; statusText: string; time: number } | null,
-    timing?: RequestTiming
+    timing: RequestTiming | undefined,
+    context: ExecutionContext
   ) {
     const maxItems = vscode.workspace.getConfiguration('tessra').get<number>('historyMaxItems', 500);
-    const removed = RequestPanel.storage.addHistoryEntry({
-      id: Date.now().toString(36) + crypto.randomBytes(4).toString('hex'),
-      request,
-      response,
-      timestamp: Date.now(),
-      startedAt: timing?.requestStartedAt,
-      endedAt: timing?.requestEndedAt,
-      durationMs: timing?.durationMs,
-    });
+    let removed: number;
+    try {
+      removed = RequestPanel.storage.addHistoryEntry({
+        id: Date.now().toString(36) + crypto.randomBytes(4).toString('hex'),
+        request,
+        response,
+        timestamp: Date.now(),
+        startedAt: timing?.requestStartedAt,
+        endedAt: timing?.requestEndedAt,
+        durationMs: timing?.durationMs,
+      });
+    } catch (error: unknown) {
+      // 이미 끝난 요청이다. 기록 실패를 요청 실패로 보이면 사용자가 같은 요청을 다시 보낸다.
+      // 러너의 모든 항목은 같은 context를 쓰므로 한 실행에서 한 번만 알린다.
+      if (RequestPanel.historySaveWarnings.has(context)) { return; }
+      RequestPanel.historySaveWarnings.add(context);
+      const reason = (error as NodeJS.ErrnoException | null)?.code ?? secretDiagnostic(error);
+      vscode.window.showWarningMessage(LocalizationService.t('warn.historySaveFailed', { reason }));
+      return;
+    }
     if (removed > 0) {
       vscode.window.setStatusBarMessage(LocalizationService.t('status.historyTrimmed', { removed, maxItems }), 3000);
     }

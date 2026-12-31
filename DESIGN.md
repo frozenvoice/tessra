@@ -1,6 +1,6 @@
 ---
 name: Tessra
-description: Local-first VS Code API client — quiet editor instrument, not a dashboard
+description: Local-first VS Code API client — a request leaves on its method color and arrives on its result color
 colors:
   vscode-fg: "var(--vscode-foreground)"
   vscode-fg-muted: "var(--vscode-descriptionForeground)"
@@ -15,20 +15,27 @@ colors:
   vscode-list-active: "var(--vscode-list-activeSelectionBackground)"
   vscode-error: "var(--vscode-errorForeground)"
   vscode-warning: "var(--vscode-editorWarning-foreground)"
-  brand-blue: "var(--vscode-charts-blue, #3794ff)"
-  brand-violet: "var(--vscode-charts-purple, #b180d7)"
-  brand-accent: "color-mix(blue→violet via --tessra-brand)"
-  method-get: "#4EC94E"
-  method-post: "#E5C07B"
-  method-put: "#61AFEF"
-  method-patch: "#D19A66"
-  method-delete: "#E06C75"
-  method-meta: "#ABB2BF"
-  method-ws: "#4EC9B0"
-  status-success: "#4EC94E"
-  status-error: "#E06C75"
-  status-warn: "#D19A66"
-  status-info: "#61AFEF"
+  surface-get: "#10539c"
+  surface-post: "#8a4a0c"
+  surface-put: "#6c3689"
+  surface-patch: "#066166"
+  surface-delete: "#872465"
+  surface-meta: "#445160"
+  surface-ws: "#363589"
+  surface-get-light: "#0a61b8"
+  surface-post-light: "#9e4f0c"
+  surface-put-light: "#853cab"
+  surface-patch-light: "#046f74"
+  surface-delete-light: "#ad2b81"
+  surface-meta-light: "#546577"
+  surface-ws-light: "#403caa"
+  arrival-2xx: "#1e6534"
+  arrival-3xx: "#6d5c00"
+  arrival-error: "#94221f"
+  arrival-2xx-light: "#1f763b"
+  arrival-3xx-light: "#7a6600"
+  arrival-error-light: "#bd2b28"
+  on-surface: "#ffffff"
 typography:
   ui:
     fontFamily: "var(--vscode-font-family)"
@@ -64,215 +71,203 @@ spacing:
   lg: "12px"
   xl: "16px"
 components:
+  departure-surface:
+    backgroundColor: "{colors.surface-get}"
+    textColor: "{colors.on-surface}"
+    rounded: "{rounded.none}"
+  arrival-surface:
+    backgroundColor: "{colors.arrival-2xx}"
+    textColor: "{colors.on-surface}"
+    rounded: "{rounded.none}"
+    height: "44px"
   button-primary:
-    backgroundColor: "{colors.vscode-button}"
-    textColor: "{colors.vscode-button-fg}"
+    backgroundColor: "{colors.on-surface}"
+    textColor: "{colors.surface-get}"
     rounded: "{rounded.sm}"
-    padding: "4px 12px"
-    height: "28px"
-  button-primary-hover:
-    backgroundColor: "{colors.vscode-button-hover}"
-    textColor: "{colors.vscode-button-fg}"
-    rounded: "{rounded.sm}"
-    padding: "4px 12px"
-    height: "28px"
+    height: "34px"
   button-secondary:
     backgroundColor: "transparent"
     textColor: "{colors.vscode-fg}"
     rounded: "{rounded.sm}"
-    padding: "4px 8px"
-    height: "28px"
+    padding: "0 10px"
+    height: "26px"
   input-field:
-    backgroundColor: "{colors.vscode-bg-input}"
+    backgroundColor: "transparent"
     textColor: "{colors.vscode-fg}"
-    rounded: "{rounded.xs}"
-    padding: "4px 8px"
-    height: "28px"
-  status-strip:
-    backgroundColor: "{colors.vscode-bg-editor}"
+    rounded: "{rounded.sm}"
+    padding: "0 8px"
+    height: "26px"
+  request-tab:
+    backgroundColor: "transparent"
     textColor: "{colors.vscode-fg-muted}"
     rounded: "{rounded.none}"
-    padding: "2px 8px"
-    height: "22px"
-  method-badge:
-    backgroundColor: "transparent"
-    textColor: "{colors.method-get}"
-    rounded: "{rounded.xs}"
-    padding: "2px 6px"
-    height: "24px"
+    height: "32px"
+  request-tab-active:
+    backgroundColor: "{colors.surface-get}"
+    textColor: "{colors.on-surface}"
+    rounded: "{rounded.none}"
+    height: "32px"
 ---
 
 # Design System: Tessra
 
 ## Overview
 
-**Creative North Star: "The Quiet Instrument"**
+**Creative North Star: "노선 (Route Line)"**
 
-Tessra’s visual world is an **Operate** surface inside a VS Code Webview: a precise local API instrument that disappears into Method → URL → Send → edit → inspect. It is not a marketing dashboard, not a SaaS console, and not a clone of stock VS Code chrome. Identity lives in method color discipline, a thin Tessra signature accent (icon blue→violet), dense editor rhythm, and quiet local-first cues — never in pill walls, nested cards, glow, or bounce.
+A request departs on its method color and arrives on its result color. The active request tab, the status strip and the URL row form one departure surface. The response summary is the arrival surface. A thin rail between them carries both colors and doubles as the split handle. Everything else stays neutral, flat and dense, so the two surfaces answer the two questions that matter: what am I sending, and how did it end.
 
-**Quiet Instrument is the final request-panel contract.** The previous pill/chip/card grammar is anti-reference and must not be restored. Preserve every functional contract (features, messages, keyboard, Body undo/redo, Collection Runner, WebSocket, environments, response viewer) while keeping this visual grammar. Theme presets (`default`, `minimal-cool`, `product`, `bold-color`) remain as **color/token variation only** on one shared layout, spacing scale, and hierarchy. Do not invent layout forks to preserve old preset looks.
+Tessra is an **Operate** surface inside a VS Code Webview. It is not a marketing dashboard or a SaaS console. Preserve every functional contract (features, messages, keyboard, Body undo/redo, Collection Runner, WebSocket, environments, response viewer) when changing the visual grammar. Claims stay within PRODUCT.md.
 
-This system encodes the shipped request panel world for agents working on Tessra UI. Claims stay within PRODUCT.md: local-first, offline-first, no login, no cloud sync, no telemetry, no paywalled core workflows. No fabricated customers, benchmarks, or brand mythology.
+**There is one design.** It follows the VS Code light, dark and high contrast themes. Do not add theme presets or alternative skins.
 
 **Key Characteristics:**
 - Strongest hierarchy always: Method → URL → Send → Request editing → Response
-- One quiet status strip for meta; success primary only in the response summary
-- Conditional response-first split after Send; request remains instantly editable
-- VS Code theme tokens + restrained Tessra brand accent; flat surfaces, thin dividers, compact toolbars
-- Compact editor density; progressive disclosure for defaults, variables, compare/mode
-- Tessra identity via method colors, signature brand accent on status-strip context, and a tiny tesseract mark — not dashboard spectacle
+- Exactly two colored surfaces: departure (method) and arrival (result)
+- Neutral, borderless editing area with hairline dividers and compact toolbars
+- Request tabs in a vertical list by default, or in a horizontal row
+- Tiny tesseract mark beside the environment name as the only brand glyph
 
 ## Colors
 
-Restrained palette anchored to **VS Code theme tokens**. Tessra does not ship a fixed marketing palette for the request panel; it inherits the host theme and adds a small semantic + method + brand vocabulary.
+Neutral surfaces, text and focus come from **VS Code theme tokens**. Tessra owns only the method and result colors, defined in `requestPanelRouteStyles.ts`.
 
-### Primary
-- **Host Action Blue** (`var(--vscode-button-background)` / focus via `var(--vscode-focusBorder)`): Send / Connect and other primary actions. Flat fill, no gradient streak, no success-green takeover after send.
+### Departure (method)
+`--line` is the surface and `--line-ink` is the readable text color for the same method on a neutral background.
 
-### Brand signature
-- **Tessra Accent** (`--tessra-brand` / `--tessra-accent`): icon DNA blue→violet via `color-mix` of `--vscode-charts-blue` + `--vscode-charts-purple` (preset hue/chroma may shift slightly). Use only for brand/context: status-strip Environment, tiny tesseract mark, limited selected/focus cues (request-editor tab underline, runner active row, compare active, response-emphasis edge).
-- **Never** paint Send, method badges, response success/error/warning, all tabs, all borders, Settings controls, or full backgrounds with brand accent. Must stay distinct from Method PUT sky-blue and semantic green/red/amber.
+| Method | Dark surface | Light surface |
+| --- | --- | --- |
+| GET | `#10539c` | `#0a61b8` |
+| POST | `#8a4a0c` | `#9e4f0c` |
+| PUT | `#6c3689` | `#853cab` |
+| PATCH | `#066166` | `#046f74` |
+| DELETE | `#872465` | `#ad2b81` |
+| HEAD / OPTIONS | `#445160` | `#546577` |
+| WebSocket | `#363589` | `#403caa` |
 
-### Secondary
-- **Method Spectrum** (GET `#4EC94E`, POST `#E5C07B`, PUT `#61AFEF`, PATCH `#D19A66`, DELETE `#E06C75`, HEAD/OPTIONS `#ABB2BF`, WS `#4EC9B0`): durable method cue on badges and active request-tab underlines. Tint lightly; do not flood large surfaces. Not the brand accent.
+### Arrival (result)
+`--arrive` follows the result that is on screen. An SSE stream follows its status code once it completes. A 4xx or 5xx stream shows the error color from the start. A stream that is still open or was stopped keeps the neutral band.
 
-### Neutral
-- **Editor Surface** (`var(--vscode-editor-background)`): Primary work canvas (URL, body editors, response body).
-- **Chrome Surface** (`var(--vscode-sideBar-background)` / tab header tokens): Tab bar and quiet tool strips.
-- **Foreground / Muted** (`var(--vscode-foreground)` / `var(--vscode-descriptionForeground)`): Primary vs secondary text.
-- **Divider** (`var(--vscode-panel-border)`): Thin separators and the request/response split — not cards.
+| Result | Dark surface | Light surface |
+| --- | --- | --- |
+| 2xx, open WebSocket | `#1e6534` | `#1f763b` |
+| 3xx | `#6d5c00` | `#7a6600` |
+| 4xx, 5xx, failed transport, timed-out stream | `#94221f` | `#bd2b28` |
+| Other | meta surface | meta surface |
 
-### Semantic
-- **Success** (`#4EC94E` or host charts green): **Only** the response sticky summary (and WebSocket open when that is the state). Never Send button fill, never duplicate Live Response badge + Send Again green.
-- **Error / Warning / Info**: Host error/warning tokens plus restrained info blue for preflight hints inside the status strip — muted until expanded.
+### Rules
+**The Two Surfaces Rule.** Method color fills the departure surface only. Result color fills the arrival surface only. Lists, menus, settings, tables and drawers stay neutral and may use method color as text only.
 
-### Theme presets (token variation only)
-Presets may shift surface tint, border softness, accent chroma, and method badge intensity. They **must not** change region topology, density, radius scale, hierarchy, or component vocabulary.
+**The One Success Owner Rule.** Success green belongs to the arrival surface and to test results. Send never turns green.
 
-**The One Success Owner Rule.** Success green has a single primary owner: the response sticky summary. Send stays action-blue (or Connect equivalent). Meta chips never compete as co-primary status.
+**The White Action Rule.** Send and Connect are white with `--line` text on the departure surface. Pure white is reserved for that action, Stop in the same place, an active Pin or Compare on the arrival surface, and the field being edited.
 
-**The Host Token Rule.** Prefer VS Code CSS variables over hard-coded greys. Tessra-specific hex is reserved for method spectrum and a minimal semantic set that must remain legible across themes.
+**The Host Token Rule.** Prefer VS Code CSS variables over fixed greys. On a colored surface, redefine the host text, hover and focus variables together instead of recoloring each child.
+
+**The Risk Box Rule.** Risk signals such as `TLS insecure` sit in a neutral box on the departure surface so they look the same on every method color.
+
+**Contrast.** Text on both surfaces, muted text included, meets WCAG AA (4.5:1). Many light themes ship a foreground close to that limit, so muted text there is mixed from black instead of a share of the foreground. High contrast themes keep the same surfaces. Dividers and button borders use `--vscode-contrastBorder`, and focus uses the host focus color.
 
 ## Typography
 
 **UI Font:** `var(--vscode-font-family)`  
-**Editor / Mono Font:** `var(--vscode-editor-font-family)`  
-**Label Font:** same UI family at 11px / semibold
+**Editor / Mono Font:** `var(--vscode-editor-font-family)`
 
-**Character:** Editor-native, practical, compact. One family for chrome; mono for URL, bodies, headers, code. No display faces, no dashboard uppercase kickers with wide letter-spacing.
+One family for chrome and one mono family for URL, bodies, headers and code.
 
-### Hierarchy
-- **Title** (600, 13px): Tab names, sticky response status line primary segment (`200 OK`).
-- **Body / UI** (400, 13px): Controls, kv rows, menus, most labels.
-- **Editor** (400, 13px mono): URL, JSON/XML/raw bodies, header values, resolved URL.
-- **Label** (600, 11px): Status strip segments, secondary meta (`DEFAULT HEADERS · 2 applied`). Sentence case or compact all-caps only when matching VS Code section labels — never marketing kicker tracking.
+- **Status code** (700, 20px): the arrival surface's first word. The only large text in the panel.
+- **Body / UI** (400, 13px): controls, rows, menus. Active tab name uses 600. Method and Send use 700.
+- **Editor** (400, 13px mono): bodies, header values, resolved URL. The URL field uses 14px.
+- **Secondary** (400, 12px): column headings, tool labels, hints.
 
-**The No Kicker Rule.** Do not use dashboard orthography (`VARIABLE USAGE`, wide `letter-spacing`, uppercase section theater). Prefer quiet labels: `Env`, `Vars`, `Defaults`, or inline contextual hints.
+**The No Kicker Rule.** Use sentence case labels. No uppercase section labels with wide letter-spacing.
 
 ## Layout
 
-Operate topology for the request panel (and sibling dense tools):
+1. **Request tabs**: open requests. Vertical list on the left by default, horizontal row on top by choice.
+2. **Departure surface**: status strip, then Method · URL · Send. Path Variables sit on the same surface under the URL.
+3. **Drawers**: environment and default headers open below the departure surface on a neutral background.
+4. **Request editor**: Params / Headers / Body / Auth / Scripts / Settings.
+5. **Rail**: request/response split with a persisted, user-adjustable ratio.
+6. **Arrival surface**: status · time · size · type · resolved URL · timestamps, with Pin, Compare and overflow.
+7. **Response tabs, toolbar and body**.
 
-1. **Tab bar** — open requests; method color on active underline / badge only.
-2. **Status strip** — one quiet row: Environment · variable resolution · default headers · preflight. Details via hover/tooltip/expand. Never outranks URL row.
-3. **URL action row** — Method · URL · Send (primary). Infrequent actions in overflow (`…`).
-4. **Request editor** — PARAMS / HEADERS / BODY / AUTH / SCRIPTS / SETTINGS + canvas. HEADERS: default-headers one-liner above kv-rows.
-5. **Adaptive split** — user-resizable; ratio persists. Compose-focused while editing; response emphasized after Send; return request space instantly when editing again. Request must not fold into a painful Body/Header → resend path.
-6. **Response sticky summary** — sole success primary (`status · time · size · type` + resolved URL as secondary text, not a pill button).
-7. **Response tabs + body** — Body-first; Pin / Compare always visible on the sticky summary as compact ghost icons; Mode / metadata in overflow or compact contextual text.
+### Request tab layout
+- `tessra.requestTabLayout` stores `vertical` (default) or `horizontal`. The button at the end of the tab list changes the same value.
+- Below 680px of Webview width, tabs show in a row whatever the saved value is. The saved value does not change.
+- The active tab touches the departure surface with no gap or divider in both layouts.
+- The active tab and its close button stay visible with any number of tabs. Selecting a tab that is already visible must not move the list.
+- Changing the layout never recreates editors. Focus, undo and IME composition survive.
 
-**Density:** Compact, scannable editor density — not airy SaaS whitespace. Prefer `{spacing.xs}`–`{spacing.md}` inside tool rows; avoid 12–20px card padding stacks.
+### Width steps
+The space left beside the tab list decides the steps, not the window. `syncPanelWidthClasses()` sets `w-max-460`, `576`, `640`, `859`, `900` and `999` on `<html>`, and on the runner overlay for its own width. Hints shrink first, then secondary labels. Method, URL, Send, response search and the active editor stay usable.
 
-**Narrow panels:** Collapse secondary chrome first; keep Method/URL/Send and the active editor/response body usable.
+### Edges
+VS Code adds 20px side padding to the Webview body. The panel removes it so both surfaces reach the edge. Content aligns to a 12px inset.
 
-**The Primary Path Rule.** Meta (env, variable usage, default headers, compare, mode, profile) must never visually outrank Method → URL → Send → Request editing → Response.
+**The Primary Path Rule.** Environment, variables, default headers, compare and profile never outrank Method → URL → Send → Request editing → Response.
 
 ## Elevation & Depth
 
-**Flat by default.** Depth comes from tonal layering (editor vs chrome), 1px dividers, and clear active/focus states — not shadows, glows, hover lift, or nested cards.
-
-### Shadow Vocabulary
-- **None at rest.** No ambient card shadows, CTA glows, or tab drop shadows.
-- **Menus / dialogs only:** Host-like lightweight menu shadow if required for overlap clarity (`0 2px 8px` class), never on static panels.
-
-**The Flat Surface Rule.** If removing a border, shadow, background, or radius does not hurt interaction or understanding, remove it.
+Flat. Depth comes from the two surfaces, tonal layering and 1px dividers. Only menus and dialogs use a light shadow for overlap. No glow, hover lift or nested cards.
 
 ## Shapes
 
-- **Radius:** `2–4px` (`xs`/`sm`/`md`). Ban `999px` pills and 12–20px rounded rects for chrome.
-- **Dividers:** 1px `var(--vscode-panel-border)` between major regions and the request/response split.
-- **Controls:** Compact toolbars; rectangular/ghost icon buttons with visible focus rings (`var(--vscode-focusBorder)`).
-- **Badges:** Small method badges with tiny radius or underline emphasis — not capsule spam.
+- **Radius:** 2–4px. Horizontal tabs use 5px on their top corners. No pills or large rounded rectangles.
+- **Surfaces:** square edges that run to the panel edge. In the horizontal layout the active tab curves into the surface below it.
+- **Dividers:** 1px hairlines mixed from the foreground and background.
+
+## Motion
+
+- Surface color changes take 180ms on `--line` and `--arrive`, registered with `@property` on `body`, which is never recreated.
+- While a request is running, a light segment travels along the rail.
+- `prefers-reduced-motion` turns both off. No bounce or entrance animation.
 
 ## Components
 
-### Buttons
-- **Shape:** `{rounded.sm}` (3px), height ~28px, flat.
-- **Primary (Send/Connect):** Host button colors; solid fill; no gradient, streak, glow, bounce, or success-green state takeover.
-- **Secondary / Ghost:** Transparent or subtle border; used for Manage, overflow triggers, row actions.
-- **Focus:** Visible focus ring; keyboard parity for tabs, primary actions, row delete, response menus.
+### Request tabs
+- Inactive: neutral background, method color as text. Active: departure surface with white text.
+- `role="tablist"` reports `aria-orientation`. Arrow keys matching the layout, `Home` and `End` move focus. `Enter` or `Space` opens.
+- Pinned tabs come first. "Close tabs to the right" and "Close tabs below" follow the displayed order.
 
-### Status strip (signature)
-- **Character:** One quiet editor-native strip — VS Code status-line weight with a Tessra signature — not a chip wall.
-- **Brand cue:** Environment segment uses restrained brand accent + optional tiny tesseract glyph (same wireframe as Activity Bar / Marketplace icon). Scripts/History keep check/dot hierarchy; Defaults/Vars stay muted; risk stays warning/error semantic.
-- **Default:** Muted text segments separated by middots or thin rules (`Env: staging · Vars ok · Defaults 2 · Preflight`).
-- **Disclosure:** Hover/tooltip for resolution detail; expand for editable env summary / manage links.
-- **Never:** Height increase, large badges, bg on all segments, pill wall, Multiple Environment appearances, Live Response co-primary, or permanent VARIABLE USAGE card. Strip must stay weaker than the URL row.
+### Status strip
+- One quiet row on the departure surface: environment · variables · default headers · history · risk. Details open on demand.
+- Weaker than the URL row. No badges or filled chips except the neutral risk box.
 
 ### Method + URL row
-- Method control + URL field + Send own the first visual weight after tabs.
-- Secondary: pin, codegen, copy-as-curl, etc. → overflow/`…` or compact icon cluster with tooltips — not equal-weight pills.
-
-### Default headers summary
-- **Default one line:** `DEFAULT HEADERS · N applied · Manage` (or localized equivalent).
-- Expand reveals applied names; **kv-rows remain the primary edit canvas**.
-- **Ban:** Nested DEFAULT HEADERS card inside HEADERS with applied pills + note blocks competing with `+ Add Header`.
-
-### Variable usage
-- Contextual near the field that uses `{{vars}}` (URL / body / header), and/or status-strip hover disclosure.
-- **Ban:** Permanent large VARIABLE USAGE card above the compose path.
-
-### Tabs
-- Two consistent tab systems max (request editor tabs; response viewer tabs). Shared underline/active pattern; no third pill-tab dialect.
-- Active state via contrast + underline (method color allowed on request tabs).
+- Method and URL share one field divided by a hairline. Save, codegen and copy actions stay in the overflow menu.
 
 ### Inputs / kv rows
-- Flat input background; 2px radius; dense rows; editor font for values.
-- Bulk actions sit as compact toolbar links, not inside nested cards.
+- Borderless cells with hairlines. Editor font for values. Visible focus outline on every control. Tab order follows the order on screen, including open drawers.
 
-### Response sticky summary
-- Sole owner of success/error emphasis after a completed request.
-- Resolved URL: selectable secondary text, not a large rounded “button” chip.
-- Pin / Compare: always-visible compact ghost icons on the summary (no pill wall). Mode / include-metadata stay in `⋯`; non-default mode or active compare may show compact contextual text (e.g. `Normalized`, `Metadata`).
+### Arrival surface
+- Sole owner of success and error emphasis. Pin and Compare stay visible as icons. Mode and metadata live in the overflow menu.
+- Transport errors, WebSocket and SSE summaries use the same height and baseline.
 
-### Cards / containers
-- **Default: no cards.** Sections use spacing + dividers.
-- Settings/script areas: flat field groups, not `.settings-card` / `.script-card` theater with hover lift.
+### Collection Runner
+- Covers the whole panel including the tab list. Its summary row is the arrival surface once the run fails or finishes. Rows use result colors as text.
 
-### Empty / loading / error / WebSocket
-- **Empty:** Short instructional copy + one next action; no orbit gradients or decorative empty-state cards.
-- **Loading:** Quiet progress on Send/Cancel and/or response region; no bounce badge-pop choreography.
-- **Error:** Response summary + body/message; recoverable cancel paths preserved.
-- **WebSocket:** Connection state in summary/status (dot + short label ok); Body tab as message composer; frame log as dense list — same flat vocabulary.
+### Empty / loading / error
+- **Empty:** short instruction and one next action. **Loading:** the rail shows progress. Stop replaces Send in place. **Error:** the arrival surface with the message and recovery actions.
+
+## Compatibility
+
+`engines.vscode` is `^1.74.0`. An unsupported selector discards its whole rule.
+- Do not use `:has()` or add size-based `@container` rules. The two older status strip rules (480px, 360px) are ignored there. Use the width classes and state classes set by the client script.
+- `color-mix()` needs a fallback in the `@supports not (color: color-mix(...))` block. Put the mixed color in a `body` token so the block can replace it.
+- Range media queries are not available. Use `min-width` and `max-width`.
 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** keep Method → URL → Send → Request editing → Response as the permanent visual hierarchy.
-- **Do** use one status strip with progressive disclosure for Environment, variable resolution, default headers, and preflight.
-- **Do** put success emphasis only on the response sticky summary.
-- **Do** keep a user-adjustable request/response split with persisted ratio; emphasize response after Send without trapping request edits.
-- **Do** render DEFAULT HEADERS as a one-line summary; keep header kv-rows primary.
-- **Do** treat theme presets as token/color skins on one structure.
-- **Do** preserve all functional contracts while replacing visual grammar.
-- **Do** prefer VS Code tokens, thin dividers, compact density, and visible focus.
+- **Do** keep one departure surface and one arrival surface.
+- **Do** check light, dark and both high contrast themes, both tab layouts, and widths from 380px up.
+- **Do** keep the request/response split adjustable and persisted.
+- **Do** keep header and param rows as the primary edit canvas.
 
 ### Don't:
-- **Don't** polish the old pill/chip/card grammar — it is anti-reference.
-- **Don't** ship `border-radius: 999px` pill spam, nested cards, big rounded rects, shadows, glows, bounce easings, or hover `translateY` lift on chrome.
-- **Don't** use dashboard uppercase kickers or decorative empty-state orbits.
-- **Don't** duplicate success green on Send, Live Response, and response summary.
-- **Don't** bury Pin / Compare as overflow-only; Mode and other infrequent utilities stay in `⋯`.
-- **Don't** invent four preset layouts or compromise Quiet Instrument to preserve old preset looks.
-- **Don't** add airy SaaS whitespace that fights scannable editor density.
-- **Don't** invent brand claims beyond PRODUCT.md (no fake testimonials, sync features, or cloud positioning).
+- **Don't** paint a third area with a method or result color.
+- **Don't** add theme presets, pill walls, nested cards, glows, bounce or hover lift.
+- **Don't** turn Send green after a successful response.
+- **Don't** redraw the editor to change the tab layout, colors or width steps.
+- **Don't** invent claims beyond PRODUCT.md.

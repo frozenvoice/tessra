@@ -203,23 +203,17 @@ export class HistoryTreeProvider
     const draggedIds = Array.isArray(raw.value) ? raw.value.filter((value): value is string => typeof value === 'string') : [];
     if (draggedIds.length === 0 || draggedIds.includes(target.id)) { return; }
 
-    const history = this.storage.getHistory();
-    const dragged: HistoryEntry[] = [];
-    const remaining = history.filter((entry) => {
-      if (draggedIds.includes(entry.id)) {
-        dragged.push(entry);
-        return false;
-      }
-      return true;
+    let moved = false;
+    this.storage.updateHistory((history) => {
+      const dragged = history.filter((entry) => draggedIds.includes(entry.id));
+      const remaining = history.filter((entry) => !draggedIds.includes(entry.id));
+      const insertIdx = remaining.findIndex((entry) => entry.id === target.id);
+      moved = dragged.length > 0 && insertIdx >= 0;
+      if (!moved) { return null; }
+      remaining.splice(insertIdx + 1, 0, ...dragged);
+      return remaining;
     });
-    if (dragged.length === 0) { return; }
-
-    const insertIdx = remaining.findIndex((entry) => entry.id === target.id);
-    if (insertIdx < 0) { return; }
-
-    remaining.splice(insertIdx + 1, 0, ...dragged);
-    this.storage.saveHistory(remaining);
-    this.refresh();
+    if (moved) { this.refresh(); }
   }
 
   private shortenUrl(url: string): string {

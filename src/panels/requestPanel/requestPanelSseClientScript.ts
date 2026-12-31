@@ -86,6 +86,7 @@ function syncSseResponseView(tab, root) {
   var summary = view.summary;
   var state = summary.state || 'receiving';
   root.dataset.state = state;
+  syncResponseTone();
   root.querySelector('.js-sse-http-status').textContent = String(summary.status || '') + ' ' + String(summary.statusText || '');
   root.querySelector('.js-sse-state').textContent = sseStateLabel(state) + (state !== 'receiving' && state !== 'completed' ? ' · ' + tr('webview.ssePartialResponse') : '');
   root.querySelector('[data-testid="sse-counts"]').textContent = tf('webview.sseCounts', {

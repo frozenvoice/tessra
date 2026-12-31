@@ -34,7 +34,9 @@ VS Code 안에서 동작하는 offline-first HTTP/WebSocket API 클라이언트�
 
 ## 요청 패널 변경
 
-- `DESIGN.md`의 Quiet Instrument를 유지한다. pill wall / soft-card / Send success-green을 재도입하지 않는다. 테마 프리셋은 공유 레이아웃 위 색상·토큰만 바꾼다.
+- `DESIGN.md`의 노선(Route Line) 디자인을 유지한다. 색면은 출발(활성 탭·상태 스트립·URL 줄)과 도착(응답 요약) 두 곳에만 쓴다. pill wall / soft-card / Send success-green과 테마 프리셋을 재도입하지 않는다. 디자인은 하나이며 VS Code 테마를 따른다.
+- 요청 탭 배치(`tessra.requestTabLayout`)는 전용 메시지로 바꾸고 입력 요소를 다시 그리지 않는다. 세로·가로 배치와 폭 680px 미만의 자동 가로 표시를 함께 확인한다.
+- 스타일은 최소 지원 버전(VS Code 1.74)에서 해석되는 문법만 쓴다. `:has()`와 크기 기준 `@container`를 쓰지 않고 `color-mix`에는 `@supports` 대체 값을 둔다.
 - 탭·주요 액션·행 삭제·응답 메뉴의 키보드 접근과 포커스 표시를 유지한다. Webview 문자열 변경 시 파싱 오류와 상태 복원·초안 보존을 확인한다.
 - DOM visible만으로 layout 통과를 판단하지 않는다. 좁은 너비·낮은 높이에서 popup/menu의 viewport geometry, editor의 scroll owner 수와 wheel 동작을 확인한다. 변수 경고는 각 사용 위치의 실제 치환 결과를 기준으로 한다.
 - JSON/XML Body의 textarea 입력원과 mirror 강조 구조를 유지한다. 비어 있지 않은 Body 타입 변경은 Convert / Keep text / Cancel을 거치며 타입+내용을 함께 undo한다. 중첩 JSON→form, form-data file→JSON, Binary 자동 변환은 허용하지 않는다.

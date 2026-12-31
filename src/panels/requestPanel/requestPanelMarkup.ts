@@ -11,6 +11,7 @@ export function getRequestPanelMarkup(input: RequestPanelMarkupInput): string {
 
 <div class="tab-bar" id="tabBar" role="tablist" aria-label="${LocalizationService.t('webview.requestTabs', undefined, displayLanguage)}">
 <button class="add-tab" id="addTabBtn" type="button" title="${LocalizationService.t('webview.newTab', undefined, displayLanguage)}" aria-label="${LocalizationService.t('webview.newTab', undefined, displayLanguage)}">+</button>
+<button class="tabs-layout-btn" id="tabsLayoutBtn" type="button" data-testid="request-tab-layout"></button>
 </div>
 
 

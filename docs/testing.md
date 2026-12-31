@@ -35,6 +35,14 @@ npm run test:all         # unit + stable E2E
 
 `npm run typecheck` checks the extension, browser modules, and unit tests separately. `tsconfig.webview.json` supplies DOM types with no ambient Node globals; the extension config also explicitly supplies DOM types for the shared Body conversion service's optional browser parser. `npm run build` and watch include `dist/htmlPreview.js` alongside the extension, Body conversion, and highlight.js bundles.
 
+### Run without windows on Windows
+
+E2E opens a VS Code window for every test, which takes keyboard focus. On Windows, run the suite on a separate invisible desktop instead. Windows, focus and clipboard stay apart from your session, and the exit code is passed through.
+
+```powershell
+pwsh -File scripts/run-in-background-desktop.ps1 "npm run test:e2e" tmp/e2e.log
+```
+
 ### Local development and completion
 
 Choose checks that cover the changed behavior. Ordinary code changes use typecheck, relevant unit tests, and a current build; `npm run ci` is the existing convenience command when all three are needed. Documentation-only changes need path, command, and diff checks, without a product build or VS Code E2E. Unrelated internal changes do not require the full VS Code suite.
@@ -47,6 +55,7 @@ Select regressions for UI/Webview, state persistence/restore, and process/execut
 | --- | --- |
 | Request layout, path resolution, Body scroll | `npm run test:e2e:ui-regressions`, plus relevant unit contracts |
 | Keyboard access, draft save/restore, profile isolation | Relevant panel/storage unit tests and `npm run test:e2e -- e2e/specs/21-accessibility-and-draft.spec.ts e2e/specs/23-execution-context.spec.ts e2e/specs/34-editing-continuity.spec.ts` |
+| Request tab layout, panel design tokens | `npm run test:e2e -- e2e/specs/35-request-tab-layout.spec.ts` plus tab layout and Webview unit contracts |
 | History persistence and sidebar updates | History/storage/provider unit tests and `npm run test:e2e -- e2e/specs/25-history-sync.spec.ts` |
 | Execution, cancellation, deadlines, process lifecycle | Relevant execution/transport/fixture tests and affected real VS Code paths, such as `npm run test:e2e -- e2e/specs/23-execution-context.spec.ts e2e/specs/27-network-deadline.spec.ts` |
 | Collection Runner | Runner unit tests and `npm run test:e2e:runner` (or the affected individual Runner spec) |

@@ -1,6 +1,7 @@
 import * as bodyState from './client/bodyState';
 import * as messages from './client/messages';
 import * as requestLifecycle from './client/requestLifecycle';
+import * as requestTabLayout from './client/requestTabLayout';
 import * as responseFormatting from './client/responseFormatting';
 import * as serialization from './client/serialization';
 import * as tabState from './client/tabState';
@@ -12,6 +13,7 @@ export const TessraClientRuntime = Object.freeze({
   ...bodyState,
   ...tabState,
   ...requestLifecycle,
+  ...requestTabLayout,
   ...messages,
   ...responseFormatting,
   ...utils,

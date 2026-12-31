@@ -86,29 +86,23 @@
           ],
           "description": "%configuration.displayLanguage.description%"
         },
-        "tessra.requestPanelTheme": {
+        "tessra.requestTabLayout": {
           "type": "string",
           "scope": "window",
-          "default": "default",
+          "default": "vertical",
           "enum": [
-            "default",
-            "minimal-cool",
-            "product",
-            "bold-color"
+            "vertical",
+            "horizontal"
           ],
           "enumItemLabels": [
-            "%configuration.requestPanelTheme.enumLabel.default%",
-            "%configuration.requestPanelTheme.enumLabel.minimalCool%",
-            "%configuration.requestPanelTheme.enumLabel.product%",
-            "%configuration.requestPanelTheme.enumLabel.boldColor%"
+            "%configuration.requestTabLayout.enumLabel.vertical%",
+            "%configuration.requestTabLayout.enumLabel.horizontal%"
           ],
           "enumDescriptions": [
-            "%configuration.requestPanelTheme.enumDescription.default%",
-            "%configuration.requestPanelTheme.enumDescription.minimalCool%",
-            "%configuration.requestPanelTheme.enumDescription.product%",
-            "%configuration.requestPanelTheme.enumDescription.boldColor%"
+            "%configuration.requestTabLayout.enumDescription.vertical%",
+            "%configuration.requestTabLayout.enumDescription.horizontal%"
           ],
-          "description": "%configuration.requestPanelTheme.description%"
+          "description": "%configuration.requestTabLayout.description%"
         },
         "tessra.workspaceProfile": {
           "type": "string",
@@ -209,10 +203,6 @@
       {
         "command": "tessra.changeDisplayLanguage",
         "title": "%command.changeDisplayLanguage%"
-      },
-      {
-        "command": "tessra.changeRequestPanelTheme",
-        "title": "%command.changeRequestPanelTheme%"
       },
       {
         "command": "tessra.editDefaultHeaders",

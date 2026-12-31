@@ -28,7 +28,9 @@ describe('package localization files', () => {
     assert.strictEqual(properties['tessra.allowInsecureCertificates'].scope, 'machine');
 
     assert.ok(properties['tessra.displayLanguage']);
-    assert.ok(properties['tessra.requestPanelTheme']);
+    assert.strictEqual(properties['tessra.requestPanelTheme'], undefined);
+    assert.strictEqual(properties['tessra.requestTabLayout'].default, 'vertical');
+    assert.deepStrictEqual(properties['tessra.requestTabLayout'].enum, ['vertical', 'horizontal']);
     assert.strictEqual(properties['tessra.historyMaxItems'].default, 500);
     assert.strictEqual(properties['tessra.historyMaxItems'].minimum, 50);
     assert.strictEqual(properties['tessra.historyMaxItems'].maximum, 5000);
@@ -42,12 +44,19 @@ describe('package localization files', () => {
       '%configuration.displayLanguage.enumLabel.ko%',
       '%configuration.displayLanguage.enumLabel.ja%',
     ]);
-    assert.deepStrictEqual(properties['tessra.requestPanelTheme'].enumItemLabels, [
-      '%configuration.requestPanelTheme.enumLabel.default%',
-      '%configuration.requestPanelTheme.enumLabel.minimalCool%',
-      '%configuration.requestPanelTheme.enumLabel.product%',
-      '%configuration.requestPanelTheme.enumLabel.boldColor%',
+    assert.deepStrictEqual(properties['tessra.requestTabLayout'].enumItemLabels, [
+      '%configuration.requestTabLayout.enumLabel.vertical%',
+      '%configuration.requestTabLayout.enumLabel.horizontal%',
     ]);
+  });
+
+  it('resolves every manifest placeholder in all three languages and drops the removed theme copy', () => {
+    const used = new Set(Array.from(JSON.stringify(readPackageManifest()).matchAll(/%([A-Za-z0-9_.]+)%/g), (match) => match[1]));
+    for (const file of ['package.nls.json', 'package.nls.ko.json', 'package.nls.ja.json']) {
+      const keys = Object.keys(readPackageLocalization(file));
+      assert.deepStrictEqual(Array.from(used).filter((key) => !keys.includes(key)), [], file);
+      assert.deepStrictEqual(keys.filter((key) => /requestPanelTheme/i.test(key)), [], file);
+    }
   });
 
   it('keeps package metadata and command titles branded as Tessra', () => {
@@ -62,7 +71,6 @@ describe('package localization files', () => {
     );
     assert.strictEqual(en.displayName, 'Tessra - API Client');
     assert.strictEqual(en['command.changeDisplayLanguage'], 'Tessra: Change Display Language');
-    assert.strictEqual(en['command.changeRequestPanelTheme'], 'Tessra: Change Request Panel Theme');
     assert.strictEqual(en['command.changeWorkspaceProfile'], 'Tessra: Change Workspace Profile');
     assert.strictEqual(en['command.importData'], 'Tessra: Import...');
     assert.strictEqual(en['command.importCollection'], 'Tessra: Import Collection');
@@ -146,7 +154,6 @@ describe('package localization files', () => {
     assert.match(ko['command.exportEnvironment'], /^Tessra:/);
     assert.match(ko['command.exportWorkspaceBackup'], /^Tessra:/);
     assert.match(ko['command.importWorkspaceBackup'], /^Tessra:/);
-    assert.match(ja['command.changeRequestPanelTheme'], /^Tessra:/);
     assert.match(ja['command.importData'], /^Tessra:/);
     assert.match(ja['command.importEnvironment'], /^Tessra:/);
     assert.match(ja['command.exportCollection'], /^Tessra:/);

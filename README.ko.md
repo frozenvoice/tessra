@@ -325,13 +325,15 @@ VS Code 안에서 사용자 가이드를 보려면 `Tessra: Open Guide`를 실�
 - 이 설정은 VS Code locale과 별개로 Tessra UI 자체만 바꿈
 - Command Palette에서 `Tessra: Change Display Language`로도 바로 변경 가능
 
-### `tessra.requestPanelTheme`
+### `tessra.requestTabLayout`
 - 타입: `string`
-- 기본값: `default`
-- 지원 값: `default`, `minimal-cool`, `product`, `bold-color`
-- Tessra 요청 패널 webview의 색상/토큰 스킨 (Quiet Instrument 레이아웃 공유)
-- 프리셋은 액센트·메서드 색 강도·표면 틴트·테두리 대비만 바꾸며, 간격·radius·컴포넌트 구조는 바꾸지 않음
-- Command Palette에서 `Tessra: Change Request Panel Theme`로도 바로 변경 가능
+- 기본값: `vertical`
+- 지원 값: `vertical`, `horizontal`
+- 열린 요청 탭을 왼쪽 목록 또는 위쪽 한 줄로 표시
+- 탭 목록 끝의 배치 버튼으로도 같은 설정을 바꿀 수 있음. 워크스페이스에 이미 값이 있으면 그 값을 갱신
+- 폭이 680px보다 좁은 패널은 저장한 선택을 유지한 채 항상 위쪽에 표시
+
+요청 패널의 디자인은 하나이며 VS Code의 라이트·다크·고대비 테마를 따릅니다. 이전의 `tessra.requestPanelTheme` 설정은 더 이상 쓰지 않습니다. 설정에 남은 값은 무시되며 지워도 됩니다.
 
 ### `tessra.workspaceProfile`
 - 타입: `string`

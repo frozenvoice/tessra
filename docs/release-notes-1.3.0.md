@@ -4,6 +4,8 @@
 
 ## New features
 
+- The request panel has a new design. The request method sets the color from its tab to the URL row, and the response summary shows the result in its own color. It follows VS Code light, dark and high contrast themes.
+- Open request tabs appear in a list on the left by default. Use the layout button at the end of the list or the `tessra.requestTabLayout` setting to show them on top. Panels narrower than 680 px show them on top automatically.
 - Import OpenAPI 3.x and Swagger 2.0 documents from `.yaml` and `.yml` files as well as JSON. Tessra supports a bounded YAML subset and reports duplicate mapping keys with their line number.
 - Generate request code for **Python (requests)**, **Go (net/http)** and **PowerShell (Invoke-RestMethod)** alongside the existing targets.
 - Inspect individual test assertions and failure details in Collection Runner, then export the results as JSON or Markdown.
@@ -40,10 +42,14 @@
 - Importing the same collection twice creates copies that can be edited separately. For collections whose IDs were already duplicated, delete removes only the item selected in the tree.
 - Saving a request that changed in another window using the same profile asks before overwriting, and the other window's open tabs are kept. Older collection or environment data cannot replace a newer file.
 - Editing the same variables in two windows keeps the changes from both. If both windows change the same variable, the saved version stays and a message names the variable. Saving default headers that changed in another window asks before overwriting.
+- On Windows, history, collections and environments are saved even while antivirus software or another window is reading the file. If the file stays blocked, a message says so. A response stays on screen even when it cannot be saved to history. If another window saved history first, your change is applied to its latest list.
 - Importing `.env` files keeps changes and secret protection saved while the confirmation is open.
 - Renaming the active profile keeps open drafts in the renamed profile. Other windows that use the profile switch to the new name instead of creating an empty profile under the old one.
 - The history limit counts only entries that are not pinned, and the `pinned:no` filter shows entries that were never pinned.
 - Commands that need a tree item are hidden from the Command Palette. Running one from a shortcut explains that an item must be selected.
+
+- Selecting a request tab no longer scrolls the tab list back to the beginning, and the active tab stays reachable when many tabs are open.
+- Closing the tabs to the right follows the order shown on screen when some tabs are pinned.
 
 ## Security and data protection
 
@@ -57,6 +63,8 @@
 - Runner reports mask known secret values and sensitive URL fields. Preview excludes SVG, and the VSIX includes only the selected product bundles, documents and assets.
 
 ## Upgrading
+
+The `default`, `minimal-cool`, `product` and `bold-color` request panel themes, the `tessra.requestPanelTheme` setting and **Tessra: Change Request Panel Theme** have been removed. Everyone sees the new design after updating, whichever theme was selected. Tessra ignores a saved theme value and does not edit your settings files, so you can delete it when convenient. Keyboard shortcuts bound to the removed command no longer do anything.
 
 Existing collections, environments, history, drafts and protected variable references remain in local storage. Workspace backups continue to use schema version 1 and exclude history and open-tab state. Backups and exports can contain plaintext values from unprotected fields.
 

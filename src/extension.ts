@@ -28,7 +28,6 @@ import { CodegenService } from './services/CodegenService';
 import {
   LocalizationService,
   SUPPORTED_DISPLAY_LANGUAGES,
-  SUPPORTED_REQUEST_PANEL_THEMES,
 } from './services/LocalizationService';
 import { RequestExportService } from './services/RequestExportService';
 import { PathVariableService } from './services/PathVariableService';
@@ -105,29 +104,7 @@ export function activate(context: vscode.ExtensionContext) {
     historyTreeView.title = t('view.history');
   }
 
-  async function migrateLegacyRequestPanelTheme(): Promise<void> {
-    const config = vscode.workspace.getConfiguration('tessra');
-    const inspected = config.inspect<string>('requestPanelTheme');
-    if (!inspected) { return; }
-
-    const updates: Thenable<void>[] = [];
-    if (inspected.globalValue === 'glossy') {
-      updates.push(config.update('requestPanelTheme', 'default', vscode.ConfigurationTarget.Global));
-    }
-    if (inspected.workspaceValue === 'glossy') {
-      updates.push(config.update('requestPanelTheme', 'default', vscode.ConfigurationTarget.Workspace));
-    }
-    if (updates.length === 0) { return; }
-
-    try {
-      await Promise.all(updates);
-    } catch {
-      // Best-effort cleanup for the old theme value; keep the extension running if it fails.
-    }
-  }
-
   updateLocalizedViewTitles();
-  void migrateLegacyRequestPanelTheme();
 
   RequestPanel.storage = storage;
   RequestPanel.secretVariables = secretVariables;
@@ -897,8 +874,7 @@ export function activate(context: vscode.ExtensionContext) {
         t('warn.delete')
       );
       if (confirm === t('warn.delete')) {
-        const history = storage.getHistory().filter((e) => e.id !== entry.id);
-        storage.saveHistory(history);
+        storage.updateHistory((history) => history.filter((e) => e.id !== entry.id));
         historyProvider.refresh();
       }
     })
@@ -929,7 +905,7 @@ export function activate(context: vscode.ExtensionContext) {
       if (confirm === t('warn.delete') && storage.getWorkspaceProfileId() === profileId) {
         // 확인한 항목만 지운다. 그 사이 완료된 요청과 새로 고정한 항목은 유지한다.
         const confirmed = new Set(history.filter((e) => !e.pinned).map((e) => e.id));
-        storage.saveHistory(storage.getHistory().filter((e) => e.pinned || !confirmed.has(e.id)));
+        storage.updateHistory((latest) => latest.filter((e) => e.pinned || !confirmed.has(e.id)));
         historyProvider.refresh();
       }
     })
@@ -1076,32 +1052,6 @@ export function activate(context: vscode.ExtensionContext) {
       );
       vscode.window.showInformationMessage(t('info.displayLanguageUpdated', {
         language: LocalizationService.getDisplayLanguageLabel(selected.language),
-      }));
-    })
-  );
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand('tessra.changeRequestPanelTheme', async () => {
-      const current = LocalizationService.getRequestPanelTheme();
-      const language = LocalizationService.getDisplayLanguage();
-      const picks = SUPPORTED_REQUEST_PANEL_THEMES.map((theme) => ({
-        label: LocalizationService.getRequestPanelThemeLabel(theme, language),
-        description: theme === current ? t('picker.current') : undefined,
-        theme,
-      }));
-
-      const selected = await vscode.window.showQuickPick(picks, {
-        placeHolder: t('picker.selectRequestPanelTheme'),
-      });
-      if (!selected || selected.theme === current) { return; }
-
-      await vscode.workspace.getConfiguration('tessra').update(
-        'requestPanelTheme',
-        selected.theme,
-        vscode.ConfigurationTarget.Global
-      );
-      vscode.window.showInformationMessage(t('info.requestPanelThemeUpdated', {
-        theme: LocalizationService.getRequestPanelThemeLabel(selected.theme, language),
       }));
     })
   );
@@ -1337,11 +1287,11 @@ export function activate(context: vscode.ExtensionContext) {
   }));
 
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => {
+    if (event.affectsConfiguration('tessra.requestTabLayout')) { RequestPanel.refreshRequestTabLayout(); }
     const displayLanguageChanged = event.affectsConfiguration('tessra.displayLanguage');
-    const requestPanelThemeChanged = event.affectsConfiguration('tessra.requestPanelTheme');
     const insecureCertificatesChanged = event.affectsConfiguration('tessra.allowInsecureCertificates');
     const workspaceProfileChanged = event.affectsConfiguration('tessra.workspaceProfile');
-    if (!displayLanguageChanged && !requestPanelThemeChanged && !insecureCertificatesChanged && !workspaceProfileChanged) { return; }
+    if (!displayLanguageChanged && !insecureCertificatesChanged && !workspaceProfileChanged) { return; }
 
     if (displayLanguageChanged) {
       envStatusBar.tooltip = t('statusBar.switchEnvironment');
@@ -1361,7 +1311,7 @@ export function activate(context: vscode.ExtensionContext) {
       environmentProvider.refresh();
     }
 
-    if (displayLanguageChanged || requestPanelThemeChanged || insecureCertificatesChanged) {
+    if (displayLanguageChanged || insecureCertificatesChanged) {
       RequestPanel.refreshCurrentPanel();
     }
   }));

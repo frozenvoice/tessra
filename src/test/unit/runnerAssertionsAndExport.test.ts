@@ -65,6 +65,7 @@ describe('Phase 4-3 Runner per-assertion details & JSON/Markdown export', () => 
       document: { createElement: () => overlay, body: { appendChild() {} } },
       vscode: { postMessage: (message: unknown) => posted.push(message) },
       escapeHtml: String, tr: String, tf: String,
+      syncPanelWidthClasses() {},
     });
     vm.runInContext(getRequestPanelRunnerClientScript(), context);
     vm.runInContext('showRunner({ name: "Synthetic", total: 1 })', context);
