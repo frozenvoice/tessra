@@ -1,4 +1,6 @@
 import * as assert from 'assert';
+import { spawn } from 'child_process';
+import { once } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -10,6 +12,7 @@ const nativeFs = require('fs') as {
   readFileSync: typeof fs.readFileSync;
   statSync: typeof fs.statSync;
   renameSync: typeof fs.renameSync;
+  writeFileSync: typeof fs.writeFileSync;
 };
 const settings = { profile: 'default', maxItems: 500 };
 const warnings: string[] = [];
@@ -346,5 +349,99 @@ describe('History storage snapshots', () => {
     storage.saveHistory([entry('after-deletion')]);
     assert.strictEqual(storage.getHistory()[0].id, 'after-deletion');
     assert.strictEqual(warnings.length, 1);
+  });
+
+  /** history.json을 바꾸려는 rename을 정한 횟수만큼 거절하고, 시도한 횟수를 돌려준다. */
+  function rejectRenames(platform: string, times: number, run: () => void, onReject: () => void = () => undefined): number {
+    const realRename = nativeFs.renameSync;
+    const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    let attempts = 0;
+    Object.defineProperty(process, 'platform', { ...realPlatform, value: platform });
+    nativeFs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+      if (to === historyPath && ++attempts <= times) {
+        onReject();
+        throw Object.assign(new Error('Synthetic sharing violation'), { code: 'EPERM' });
+      }
+      realRename(from, to);
+    }) as typeof fs.renameSync;
+    try { run(); } finally { nativeFs.renameSync = realRename; Object.defineProperty(process, 'platform', realPlatform); }
+    return attempts;
+  }
+
+  it('retries a save that Windows briefly refuses because the file is open elsewhere', () => {
+    storage.saveHistory([entry('original')]);
+    assert.strictEqual(rejectRenames('win32', 3, () => { storage.addHistoryEntry(entry('saved')); }), 4);
+    assert.deepStrictEqual(storage.getHistory().map((item) => item.id), ['saved', 'original']);
+    assert.deepStrictEqual(fs.readdirSync(directory), ['history.json']);
+  });
+
+  it('reports a refused save after a bounded wait and does not retry on other platforms', () => {
+    storage.saveHistory([entry('original')]);
+    const failToSave = () => { assert.throws(() => storage.addHistoryEntry(entry('failed')), { code: 'EPERM' }); };
+    const startedAt = Date.now();
+    assert.strictEqual(rejectRenames('win32', Infinity, failToSave), 9);
+    assert.ok(Date.now() - startedAt < 3000);
+    assert.strictEqual(rejectRenames('linux', Infinity, failToSave), 1);
+    assert.deepStrictEqual(storage.getHistory().map((item) => item.id), ['original']);
+    assert.deepStrictEqual(fs.readdirSync(directory), ['history.json']);
+  });
+
+  it('keeps entries that another window saved while the save was waiting', () => {
+    storage.saveHistory([entry('original')]);
+    assert.strictEqual(rejectRenames('win32', 1, () => { storage.addHistoryEntry(entry('late')); },
+      () => { write([entry('other-window'), entry('original')]); }), 2);
+    assert.deepStrictEqual(storage.getHistory().map((item) => item.id), ['late', 'other-window', 'original']);
+  });
+
+  /** 임시 파일을 쓰는 순간, 즉 목록을 읽은 뒤 교체하기 전에 다른 창의 저장을 끼워 넣는다. */
+  function duringNextWrite(otherWindow: () => void, run: () => void): void {
+    const realWrite = nativeFs.writeFileSync;
+    nativeFs.writeFileSync = ((file: fs.PathOrFileDescriptor, ...args: unknown[]) => {
+      if (String(file).endsWith('.tmp')) { nativeFs.writeFileSync = realWrite; otherWindow(); }
+      (realWrite as (...args: unknown[]) => void)(file, ...args);
+    }) as typeof fs.writeFileSync;
+    try { run(); } finally { nativeFs.writeFileSync = realWrite; }
+  }
+
+  it('reapplies a change to the entries another window saved after this window read the list', () => {
+    storage.saveHistory([entry('original')]);
+    duringNextWrite(() => write([entry('other-window'), entry('original')]), () => { storage.addHistoryEntry(entry('mine')); });
+    assert.deepStrictEqual(storage.getHistory().map((item) => item.id), ['mine', 'other-window', 'original']);
+    duringNextWrite(() => write([entry('newer'), ...storage.getHistory()]), () => { storage.setHistoryPin('original', true); });
+    assert.deepStrictEqual(storage.getHistory().map((item) => [item.id, !!item.pinned]),
+      [['newer', false], ['mine', false], ['other-window', false], ['original', true]]);
+    assert.deepStrictEqual(fs.readdirSync(directory), ['history.json']);
+  });
+
+  it('refuses to overwrite collections that another window saved while this save was being written', () => {
+    const file = path.join(directory, 'collections.json');
+    storage.saveCollections([]);
+    const collections = storage.getCollections();
+    const other = JSON.stringify([{ id: 'other', name: 'Other window', requests: [], folders: [] }]);
+    duringNextWrite(() => fs.writeFileSync(file, other, 'utf8'),
+      () => { assert.throws(() => storage.saveCollections(collections), /collections\.json/); });
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), other);
+  });
+
+  it('waits only once for a file that stays blocked, and waits again after a save succeeds', () => {
+    storage.saveHistory([entry('original')]);
+    const failToSave = () => { assert.throws(() => storage.addHistoryEntry(entry('failed')), { code: 'EPERM' }); };
+    assert.strictEqual(rejectRenames('win32', Infinity, failToSave), 9);
+    assert.strictEqual(rejectRenames('win32', Infinity, failToSave), 1);
+    storage.addHistoryEntry(entry('unblocked'));
+    assert.strictEqual(rejectRenames('win32', 2, () => { storage.addHistoryEntry(entry('retried')); }), 3);
+    assert.deepStrictEqual(storage.getHistory().map((item) => item.id), ['retried', 'unblocked', 'original']);
+  });
+
+  it('saves while another process is reading the file on Windows', async function() {
+    if (process.platform !== 'win32') { this.skip(); }
+    storage.saveHistory([entry('original')]);
+    const reader = spawn(process.execPath, ['-e',
+      'const fs = require("fs"); const file = fs.openSync(process.argv[1], "r"); process.stdout.write("open"); setTimeout(() => fs.closeSync(file), 150);',
+      historyPath], { stdio: ['ignore', 'pipe', 'inherit'] });
+    await once(reader.stdout, 'data');
+    storage.addHistoryEntry(entry('saved'));
+    assert.deepStrictEqual(storage.getHistory().map((item) => item.id), ['saved', 'original']);
+    await once(reader, 'exit');
   });
 });

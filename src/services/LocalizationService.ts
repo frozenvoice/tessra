@@ -11,19 +11,9 @@ export const SUPPORTED_DISPLAY_LANGUAGES = [
 
 export type DisplayLanguage = typeof SUPPORTED_DISPLAY_LANGUAGES[number];
 
-export const SUPPORTED_REQUEST_PANEL_THEMES = [
-  'default',
-  'minimal-cool',
-  'product',
-  'bold-color',
-] as const;
-
-export type RequestPanelTheme = typeof SUPPORTED_REQUEST_PANEL_THEMES[number];
-
 type TranslationDictionary = Record<string, string>;
 
 const DEFAULT_LANGUAGE: DisplayLanguage = 'en';
-const DEFAULT_REQUEST_PANEL_THEME: RequestPanelTheme = 'default';
 
 const DATE_LOCALES: Record<DisplayLanguage, string> = {
   en: 'en-US',
@@ -37,32 +27,10 @@ const DISPLAY_LANGUAGE_LABELS: Record<DisplayLanguage, string> = {
   ja: 'Japanese / 日本語',
 };
 
-const REQUEST_PANEL_THEME_LABELS: Record<RequestPanelTheme, Record<DisplayLanguage, string>> = {
-  'default': {
-    en: 'Default',
-    ko: '기본',
-    ja: 'デフォルト',
-  },
-  'minimal-cool': {
-    en: 'Minimal Cool',
-    ko: '미니멀 쿨',
-    ja: 'ミニマル・クール',
-  },
-  'product': {
-    en: 'Product Feel',
-    ko: '더 프로덕트 감성',
-    ja: 'プロダクト感強め',
-  },
-  'bold-color': {
-    en: 'Bolder Color',
-    ko: '조금 더 대담한 컬러',
-    ja: '大胆なカラー',
-  },
-};
-
 const EN_STRINGS: TranslationDictionary = {
   'info.legacyArcMigrated': 'Migrated existing Arc Client data into Tessra.',
   'error.legacyArcMigrationFailed': 'Failed to migrate existing Arc Client data into Tessra: {message}',
+  'warn.historySaveFailed': 'The request finished, but it could not be saved to history ({reason}).',
   'status.historyTrimmed': 'History: {removed} old items removed (max {maxItems})',
   'statusBar.switchEnvironment': 'Switch Environment',
   'input.importCurl.prompt': 'Paste a cURL command',
@@ -120,7 +88,6 @@ const EN_STRINGS: TranslationDictionary = {
   'picker.deactivateEnvironment': 'No Environment',
   'picker.current': 'Current',
   'picker.selectDisplayLanguage': 'Select Tessra display language',
-  'picker.selectRequestPanelTheme': 'Select a Tessra request panel theme',
   'picker.selectWorkspaceProfile': 'Select a Tessra workspace profile',
   'picker.createWorkspaceProfile': 'Create New Profile',
   'picker.createWorkspaceProfileDescription': 'Use a separate local storage space for another project or workflow.',
@@ -161,7 +128,6 @@ const EN_STRINGS: TranslationDictionary = {
   'workspaceBackup.activeRestored': 'restored',
   'workspaceBackup.activeCleared': 'cleared',
   'info.displayLanguageUpdated': 'Tessra display language set to {language}.',
-  'info.requestPanelThemeUpdated': 'Tessra request panel theme set to {theme}.',
   'input.workspaceProfile.prompt': 'Workspace profile name',
   'input.renameWorkspaceProfile.prompt': 'New name for workspace profile "{profile}"',
   'input.workspaceProfile.placeholder': 'client-a',
@@ -391,6 +357,9 @@ const EN_STRINGS: TranslationDictionary = {
   'webview.closeOthers': 'Close Others',
   'webview.closeAll': 'Close All',
   'webview.closeRight': 'Close to the Right',
+  'webview.closeBelow': 'Close Below',
+  'webview.useHorizontalTabs': 'Switch to horizontal tabs',
+  'webview.useVerticalTabs': 'Switch to vertical tabs',
   'webview.duplicateTab': 'Duplicate Tab',
   'webview.params': 'Params',
   'webview.headers': 'Headers',
@@ -706,6 +675,7 @@ const EN_STRINGS: TranslationDictionary = {
 const KO_STRINGS: Partial<TranslationDictionary> = {
   'info.legacyArcMigrated': '기존 Arc Client 데이터를 Tessra로 마이그레이션했습니다.',
   'error.legacyArcMigrationFailed': '기존 Arc Client 데이터 마이그레이션 실패: {message}',
+  'warn.historySaveFailed': '요청은 끝났지만 히스토리에 저장하지 못했습니다({reason}).',
   'status.historyTrimmed': '히스토리: 오래된 항목 {removed}개 정리됨 (최대 {maxItems}개)',
   'statusBar.switchEnvironment': '환경 전환',
   'input.importCurl.prompt': 'cURL 명령어를 붙여넣으세요',
@@ -763,7 +733,6 @@ const KO_STRINGS: Partial<TranslationDictionary> = {
   'picker.deactivateEnvironment': '환경 없음',
   'picker.current': '현재 사용 중',
   'picker.selectDisplayLanguage': 'Tessra 표시 언어를 선택하세요',
-  'picker.selectRequestPanelTheme': 'Tessra 요청 패널 테마를 선택하세요',
   'picker.selectWorkspaceProfile': 'Tessra 워크스페이스 프로필을 선택하세요',
   'picker.createWorkspaceProfile': '새 프로필 만들기',
   'picker.createWorkspaceProfileDescription': '다른 프로젝트나 작업 흐름용 로컬 저장 공간을 분리합니다.',
@@ -804,7 +773,6 @@ const KO_STRINGS: Partial<TranslationDictionary> = {
   'workspaceBackup.activeRestored': '복원됨',
   'workspaceBackup.activeCleared': '해제됨',
   'info.displayLanguageUpdated': 'Tessra 표시 언어를 {language}(으)로 변경했습니다.',
-  'info.requestPanelThemeUpdated': 'Tessra 요청 패널 테마를 {theme}(으)로 변경했습니다.',
   'input.workspaceProfile.prompt': '워크스페이스 프로필 이름',
   'input.renameWorkspaceProfile.prompt': '"{profile}" 프로필의 새 이름',
   'input.workspaceProfile.placeholder': 'client-a',
@@ -1034,6 +1002,9 @@ const KO_STRINGS: Partial<TranslationDictionary> = {
   'webview.closeOthers': '다른 탭 닫기',
   'webview.closeAll': '모든 탭 닫기',
   'webview.closeRight': '오른쪽 탭 닫기',
+  'webview.closeBelow': '아래 탭 닫기',
+  'webview.useHorizontalTabs': '가로 탭으로 전환',
+  'webview.useVerticalTabs': '세로 탭으로 전환',
   'webview.duplicateTab': '탭 복제',
   'webview.params': '파라미터',
   'webview.headers': '헤더',
@@ -1349,6 +1320,7 @@ const KO_STRINGS: Partial<TranslationDictionary> = {
 const JA_STRINGS: Partial<TranslationDictionary> = {
   'info.legacyArcMigrated': '既存の Arc Client データを Tessra に移行しました。',
   'error.legacyArcMigrationFailed': '既存の Arc Client データの移行に失敗しました: {message}',
+  'warn.historySaveFailed': 'リクエストは完了しましたが、履歴に保存できませんでした（{reason}）。',
   'status.historyTrimmed': '履歴: 古い項目 {removed} 件を削除しました (上限 {maxItems} 件)',
   'statusBar.switchEnvironment': '環境を切り替え',
   'input.importCurl.prompt': 'cURL コマンドを貼り付けてください',
@@ -1406,7 +1378,6 @@ const JA_STRINGS: Partial<TranslationDictionary> = {
   'picker.deactivateEnvironment': '環境なし',
   'picker.current': '現在使用中',
   'picker.selectDisplayLanguage': 'Tessra の表示言語を選択してください',
-  'picker.selectRequestPanelTheme': 'Tessra のリクエストパネルテーマを選択してください',
   'picker.selectWorkspaceProfile': 'Tessra のワークスペースプロファイルを選択してください',
   'picker.createWorkspaceProfile': '新しいプロファイルを作成',
   'picker.createWorkspaceProfileDescription': '別のプロジェクトや作業用にローカル保存領域を分けます。',
@@ -1447,7 +1418,6 @@ const JA_STRINGS: Partial<TranslationDictionary> = {
   'workspaceBackup.activeRestored': '復元済み',
   'workspaceBackup.activeCleared': '解除済み',
   'info.displayLanguageUpdated': 'Tessra の表示言語を {language} に変更しました。',
-  'info.requestPanelThemeUpdated': 'Tessra のリクエストパネルテーマを {theme} に変更しました。',
   'input.workspaceProfile.prompt': 'ワークスペースプロファイル名',
   'input.renameWorkspaceProfile.prompt': 'プロファイル「{profile}」の新しい名前',
   'input.workspaceProfile.placeholder': 'client-a',
@@ -1677,6 +1647,9 @@ const JA_STRINGS: Partial<TranslationDictionary> = {
   'webview.closeOthers': '他のタブを閉じる',
   'webview.closeAll': 'すべてのタブを閉じる',
   'webview.closeRight': '右側のタブを閉じる',
+  'webview.closeBelow': '下のタブを閉じる',
+  'webview.useHorizontalTabs': '横タブに切り替え',
+  'webview.useVerticalTabs': '縦タブに切り替え',
   'webview.duplicateTab': 'タブを複製',
   'webview.params': 'パラメータ',
   'webview.headers': 'ヘッダー',
@@ -1999,10 +1972,6 @@ function isDisplayLanguage(value: string | undefined): value is DisplayLanguage 
   return !!value && SUPPORTED_DISPLAY_LANGUAGES.includes(value as DisplayLanguage);
 }
 
-function isRequestPanelTheme(value: string | undefined): value is RequestPanelTheme {
-  return !!value && SUPPORTED_REQUEST_PANEL_THEMES.includes(value as RequestPanelTheme);
-}
-
 function interpolate(template: string, params?: Record<string, string | number>): string {
   if (!params) { return template; }
   return template.replace(/\{(\w+)\}/g, (_, key) => String(params[key] ?? `{${key}}`));
@@ -2014,26 +1983,12 @@ export class LocalizationService {
     return isDisplayLanguage(configured) ? configured : DEFAULT_LANGUAGE;
   }
 
-  public static getRequestPanelTheme(): RequestPanelTheme {
-    const configured = vscode.workspace.getConfiguration('tessra').get<string>('requestPanelTheme', DEFAULT_REQUEST_PANEL_THEME);
-    return isRequestPanelTheme(configured) ? configured : DEFAULT_REQUEST_PANEL_THEME;
-  }
-
   public static getDateLocale(language: DisplayLanguage = LocalizationService.getDisplayLanguage()): string {
     return DATE_LOCALES[language] ?? DATE_LOCALES[DEFAULT_LANGUAGE];
   }
 
   public static getDisplayLanguageLabel(language: DisplayLanguage): string {
     return DISPLAY_LANGUAGE_LABELS[language] ?? DISPLAY_LANGUAGE_LABELS[DEFAULT_LANGUAGE];
-  }
-
-  public static getRequestPanelThemeLabel(
-    theme: RequestPanelTheme,
-    language: DisplayLanguage = LocalizationService.getDisplayLanguage()
-  ): string {
-    return REQUEST_PANEL_THEME_LABELS[theme]?.[language]
-      ?? REQUEST_PANEL_THEME_LABELS[theme]?.[DEFAULT_LANGUAGE]
-      ?? REQUEST_PANEL_THEME_LABELS[DEFAULT_REQUEST_PANEL_THEME][DEFAULT_LANGUAGE];
   }
 
   public static getStrings(language: DisplayLanguage = LocalizationService.getDisplayLanguage()): TranslationDictionary {

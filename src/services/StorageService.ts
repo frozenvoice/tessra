@@ -103,6 +103,13 @@ export function requestContentFingerprint(request: Partial<Request> | Partial<Ta
   return createHash('sha256').update(JSON.stringify(canonical(content)) ?? '').digest('hex');
 }
 
+/** 읽은 뒤 다른 창이 저장해, 지금 쓰면 그 내용을 덮게 되는 경우. */
+class StorageFileChangedError extends Error {
+  constructor(filePath: string) {
+    super(LocalizationService.t('error.storageChangedElsewhere', { file: path.basename(filePath) }));
+  }
+}
+
 // globalStorage 경로에 JSON 파일로 데이터 영속화
 export class StorageService {
   private static readonly DEFAULT_PROFILE_NAME = 'default';
@@ -133,6 +140,12 @@ export class StorageService {
   private migratedLegacyStorage = false;
   private legacyMigrationError: string | null = null;
   private readonly corruptJsonWarnings = new Set<string>();
+  private static readonly TRANSIENT_RENAME_ERRORS = new Set(['EPERM', 'EACCES', 'EBUSY']);
+  private static readonly RENAME_RETRY_DELAYS_MS = [5, 10, 20, 40, 80, 100, 100, 100];
+  private static readonly BLOCKED_RENAME_COOLDOWN_MS = 30_000;
+  private static readonly HISTORY_UPDATE_ATTEMPTS = 10;
+  // 끝까지 막힌 대상과 다시 기다려도 되는 시각. 읽기 전용 파일 때문에 저장마다 멈추지 않게 한다.
+  private readonly blockedRenames = new Map<string, number>();
   private readonly historySnapshots = new Map<string, { fingerprint: string; snapshot: HistorySnapshot }>();
   // 호출자에게 준 복사본이 어느 파일 내용에서 왔는지 기억해, 오래된 복사본의 저장만 거부한다.
   private readonly sourceRevisions = new WeakMap<object, { filePath: string; revision: string }>();
@@ -507,13 +520,16 @@ export class StorageService {
   }
 
   // 읽은 뒤 다른 창이 저장한 파일을 오래된 복사본으로 덮지 않는다. 새로 만든 데이터는 검사 대상이 아니다.
-  private requireCurrentSource(filePath: string, source: unknown): void {
+  // 검사한 내용의 지문을 돌려주어 임시 파일을 쓰는 동안 바뀐 경우도 rename 직전에 걸러낸다.
+  private requireCurrentSource(filePath: string, source: unknown): string | undefined {
     const read = source && typeof source === 'object' ? this.sourceRevisions.get(source) : undefined;
-    if (!read) { return; }
+    if (!read) { return undefined; }
+    const fingerprint = this.getFileFingerprint(filePath);
     const raw = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf-8') : null;
     if (read.filePath !== filePath || read.revision !== this.contentRevision(raw)) {
-      throw new Error(LocalizationService.t('error.storageChangedElsewhere', { file: path.basename(filePath) }));
+      throw new StorageFileChangedError(filePath);
     }
+    return fingerprint;
   }
 
   private handleCorruptJson(filePath: string, err: unknown): void {
@@ -551,7 +567,7 @@ export class StorageService {
     return candidate;
   }
 
-  private writeJson(filePath: string, data: unknown, source: unknown = data): void {
+  private writeJson(filePath: string, data: unknown, source: unknown = data, expected?: string): void {
     const dirPath = path.dirname(filePath);
     this.ensureDir(dirPath);
     if (path.basename(filePath) !== StorageService.PROFILE_META_FILE && dirPath !== this.rootStoragePath) {
@@ -561,16 +577,16 @@ export class StorageService {
       }
     }
 
-    this.writeJsonFile(filePath, data, source);
+    this.writeJsonFile(filePath, data, source, expected);
   }
 
-  private writeJsonFile(filePath: string, data: unknown, source: unknown = data): void {
+  private writeJsonFile(filePath: string, data: unknown, source: unknown = data, expected?: string): void {
     this.requireRecoveredJson(filePath);
     this.validateExistingStore(filePath);
-    this.requireCurrentSource(filePath, source);
+    const checked = this.requireCurrentSource(filePath, source) ?? expected;
     // 완료된 참조는 값 property도 제외하며 pending의 복구용 원본은 유지한다.
     const contents = stringifySecretReferences(data);
-    this.writeFileAtomically(filePath, contents);
+    this.writeFileAtomically(filePath, contents, false, checked);
     this.rememberSource(filePath, source, contents);
   }
 
@@ -597,7 +613,7 @@ export class StorageService {
     return normalizers[path.basename(filePath)];
   }
 
-  private writeFileAtomically(filePath: string, contents: string | Buffer, exclusive = false): void {
+  private writeFileAtomically(filePath: string, contents: string | Buffer, exclusive = false, expected?: string): void {
     const dirPath = path.dirname(filePath);
     this.ensureDir(dirPath);
     const tempPath = path.join(
@@ -610,7 +626,7 @@ export class StorageService {
         fs.linkSync(tempPath, filePath);
         fs.unlinkSync(tempPath);
       } else {
-        fs.renameSync(tempPath, filePath);
+        this.renameWithRetry(tempPath, filePath, expected);
       }
     } catch (err: unknown) {
       try {
@@ -622,6 +638,38 @@ export class StorageService {
       }
       throw err;
     }
+  }
+
+  /**
+   * Windows는 백신·검색 색인·다른 창이 파일을 읽는 짧은 동안에도 rename을 거절한다.
+   * 저장은 동기식이므로 합계 0.5초 안에서만 다시 시도하고, 계속 막히면 원래 오류를 그대로 전달한다.
+   * 끝까지 막힌 대상은 한동안 기다리지 않고 한 번만 시도한다.
+   * 대상이 expected(내용을 읽은 시점의 지문)와 달라졌으면 다른 창의 저장을 덮지 않도록 멈춘다.
+   */
+  private renameWithRetry(from: string, to: string, expected?: string): void {
+    const identify = () => { try { return this.getFileFingerprint(to); } catch { return 'unreadable'; } };
+    const target = expected ?? identify();
+    for (let attempt = 0; ; attempt++) {
+      if ((attempt > 0 || expected !== undefined) && identify() !== target) { throw new StorageFileChangedError(to); }
+      try {
+        fs.renameSync(from, to);
+        this.blockedRenames.delete(to);
+        return;
+      } catch (error: unknown) {
+        const code = (error as NodeJS.ErrnoException | null)?.code ?? '';
+        if (process.platform !== 'win32' || !StorageService.TRANSIENT_RENAME_ERRORS.has(code)) { throw error; }
+        if (attempt >= StorageService.RENAME_RETRY_DELAYS_MS.length) {
+          this.blockedRenames.set(to, Date.now() + StorageService.BLOCKED_RENAME_COOLDOWN_MS);
+          throw error;
+        }
+        if (Date.now() < (this.blockedRenames.get(to) ?? 0)) { throw error; }
+        this.pause(StorageService.RENAME_RETRY_DELAYS_MS[attempt]);
+      }
+    }
+  }
+
+  private pause(ms: number): void {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   }
 
   private requireRecoveredJson(filePath: string): void {
@@ -1135,7 +1183,7 @@ export class StorageService {
   getHistorySnapshot(): HistorySnapshot {
     const filePath = this.resolveFilePath('history.json');
     try {
-      const fingerprint = this.getHistoryFingerprint(filePath);
+      const fingerprint = this.getFileFingerprint(filePath);
       const cached = this.historySnapshots.get(filePath);
       if (cached?.fingerprint === fingerprint) { return cached.snapshot; }
 
@@ -1144,7 +1192,7 @@ export class StorageService {
       );
       const snapshot = this.createHistorySnapshot(filePath, history);
       // 읽는 동안 외부에서 교체한 파일의 새 metadata를 이전 내용에 연결하지 않는다.
-      if (fingerprint === this.getHistoryFingerprint(filePath)) {
+      if (fingerprint === this.getFileFingerprint(filePath)) {
         this.historySnapshots.set(filePath, { fingerprint, snapshot });
       } else {
         this.historySnapshots.delete(filePath);
@@ -1157,18 +1205,42 @@ export class StorageService {
     }
   }
 
+  /** 전체 목록을 바꾼다. 읽은 목록을 고쳐 저장할 때는 다른 창의 기록을 지키는 updateHistory()를 쓴다. */
   saveHistory(history: HistoryEntry[]): void {
-    const current = this.getHistorySnapshot();
-    // 외부 손상도 쓰기 전에 검증한다. 정상 복구/삭제가 읽혔을 때만 보호가 해제된다.
-    this.requireRecoveredJson(current.filePath);
-    this.normalizeHistoryArray(this.copyHistoryValue(history), 'History');
-    this.writeJson(current.filePath, history);
-    // 저장 직후 외부 교체가 가능하므로 다음 읽기에서 실제 내용과 metadata를 함께 검증한다.
-    // 실패한 쓰기는 이전 snapshot을 유지한다.
-    this.historySnapshots.delete(current.filePath);
+    this.updateHistory(() => history);
   }
 
-  private getHistoryFingerprint(filePath: string): string {
+  /**
+   * 최신 히스토리의 복사본에 변경을 적용해 저장한다. 저장 전에 다른 창이 파일을 바꿨으면 다시 읽어 적용하므로
+   * change는 여러 번 불릴 수 있다. null을 돌려주면 저장하지 않는다.
+   */
+  updateHistory(change: (history: HistoryEntry[]) => HistoryEntry[] | null): void {
+    for (let attempt = 1; ; attempt++) {
+      const current = this.getHistorySnapshot();
+      const history = change(this.copyHistoryValue(current.entries) as HistoryEntry[]);
+      if (!history) { return; }
+      // 외부 손상도 쓰기 전에 검증한다. 정상 복구/삭제가 읽혔을 때만 보호가 해제된다.
+      this.requireRecoveredJson(current.filePath);
+      this.normalizeHistoryArray(this.copyHistoryValue(history), 'History');
+      const cached = this.historySnapshots.get(current.filePath);
+      try {
+        // 읽는 동안 파일이 바뀌면 지문을 보관하지 않으므로 그 내용으로는 저장하지 않는다.
+        if (cached?.snapshot !== current) { throw new StorageFileChangedError(current.filePath); }
+        this.writeJson(current.filePath, history, history, cached.fingerprint);
+      } catch (error: unknown) {
+        if (!(error instanceof StorageFileChangedError) || attempt >= StorageService.HISTORY_UPDATE_ATTEMPTS) { throw error; }
+        // 두 창이 같은 간격으로 계속 부딪치지 않게 어긋나게 쉰다.
+        this.pause(1 + Math.random() * 9);
+        continue;
+      }
+      // 저장 직후 외부 교체가 가능하므로 다음 읽기에서 실제 내용과 metadata를 함께 검증한다.
+      // 실패한 쓰기는 이전 snapshot을 유지한다.
+      this.historySnapshots.delete(current.filePath);
+      return;
+    }
+  }
+
+  private getFileFingerprint(filePath: string): string {
     try {
       const stat = fs.statSync(filePath, { bigint: true });
       return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
@@ -1199,12 +1271,14 @@ export class StorageService {
   }
 
   addHistoryEntry(entry: HistoryEntry): number {
-    const history = this.getHistory();
-    // 읽기 경고는 이미 표시됐다. 요청 결과는 유지하되 빈 fallback으로 원본을 덮지 않는다.
-    if (this.corruptJsonWarnings.has(this.resolveFilePath('history.json'))) { return 0; }
-    history.unshift(entry);
-    const removed = this.pruneHistory(history);
-    this.saveHistory(history);
+    let removed = 0;
+    this.updateHistory((history) => {
+      // 읽기 경고는 이미 표시됐다. 요청 결과는 유지하되 빈 fallback으로 원본을 덮지 않는다.
+      if (this.corruptJsonWarnings.has(this.resolveFilePath('history.json'))) { return null; }
+      history.unshift(entry);
+      removed = this.pruneHistory(history);
+      return history;
+    });
     return removed;
   }
 
@@ -1226,12 +1300,12 @@ export class StorageService {
   }
 
   setHistoryPin(id: string, pinned: boolean): void {
-    const history = this.getHistory();
-    const entry = history.find((e) => e.id === id);
-    if (entry) {
+    this.updateHistory((history) => {
+      const entry = history.find((e) => e.id === id);
+      if (!entry) { return null; }
       entry.pinned = pinned;
-      this.saveHistory(history);
-    }
+      return history;
+    });
   }
 
   // === 환경변수 ===
@@ -1942,7 +2016,7 @@ export class StorageService {
 
     this.ensureDir(profilesRoot);
     if (path.resolve(oldPath) !== newPath) {
-      fs.renameSync(oldPath, newPath);
+      this.renameWithRetry(oldPath, newPath);
     }
 
     const nextMeta = {
@@ -1958,7 +2032,7 @@ export class StorageService {
       this.writeJsonFile(metaPathNew, nextMeta);
     } catch (error: unknown) {
       if (path.resolve(oldPath) !== newPath) {
-        try { fs.renameSync(newPath, oldPath); }
+        try { this.renameWithRetry(newPath, oldPath); }
         catch {
           const message = error instanceof Error ? error.message : String(error);
           throw new Error(`${message} The profile remains at ${newPath}; restore it to ${oldPath} before retrying.`);

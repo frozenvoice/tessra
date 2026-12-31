@@ -191,10 +191,10 @@ function showCompareSettings() {
           '</div>' +
         '</div>' +
         '<div class="compare-settings-row">' +
-          '<label><input type="checkbox" class="js-compare-metadata"' + (draft.includeMetadataSummary ? ' checked' : '') + '/> ' + escapeHtml(tr('webview.includeMetadata')) + '</label>' +
+          '<label class="compare-settings-check"><input type="checkbox" class="js-compare-metadata"' + (draft.includeMetadataSummary ? ' checked' : '') + '/> ' + escapeHtml(tr('webview.includeMetadata')) + '</label>' +
         '</div>' +
         '<div class="compare-settings-row">' +
-          '<label><input type="checkbox" class="js-compare-fold-unchanged"' + (draft.foldUnchangedSections ? ' checked' : '') + '/> ' + escapeHtml(tr('webview.compareFoldUnchanged')) + '</label>' +
+          '<label class="compare-settings-check"><input type="checkbox" class="js-compare-fold-unchanged"' + (draft.foldUnchangedSections ? ' checked' : '') + '/> ' + escapeHtml(tr('webview.compareFoldUnchanged')) + '</label>' +
         '</div>' +
         '<div class="compare-settings-row">' +
           '<label>' + escapeHtml(tr('webview.ignoredHeaders')) + '</label>' +
@@ -431,7 +431,7 @@ function responseDecodingWarningText(response) {
 
 function renderResponseDecodingWarning(response) {
   var text = responseDecodingWarningText(response);
-  return text ? '<div class="request-stage-hint" role="status" data-testid="response-decoding-warning" style="padding:4px 6px;color:var(--vscode-editorWarning-foreground,var(--tessra-tone-warning,#d19a66));overflow-wrap:anywhere">' + escapeHtml(text) + '</div>' : '';
+  return text ? '<div class="request-stage-hint response-decoding-warning" role="status" data-testid="response-decoding-warning" style="padding:4px 6px;color:var(--vscode-editorWarning-foreground,var(--tessra-tone-warning,#d19a66));overflow-wrap:anywhere">' + escapeHtml(text) + '</div>' : '';
 }
 
 function getHtmlPreviewLocale() {
@@ -480,7 +480,7 @@ function buildHttpResponseAreaHtml(tab) {
       '<div class="skeleton-loader"><div class="skeleton-line"></div><div class="skeleton-line"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>' +
     '</div>';
   } else if (tab.error) {
-    return '<div class="res-empty-shell">' + buildResponseTimingMetaHtml(tab) + '<div class="error-msg">' + escapeHtml(tab.error) + '</div></div>';
+    return '<div class="res-empty-shell is-error">' + buildResponseTimingMetaHtml(tab) + '<div class="error-msg">' + escapeHtml(tab.error) + '</div></div>';
   } else if (tab.response) {
     const r = tab.response;
     const sc = Math.floor(r.status / 100);
@@ -606,9 +606,9 @@ function buildHttpResponseAreaHtml(tab) {
         '</div>'
       : '';
     const pathHintHtml = lang === 'json'
-      ? '<span class="response-path-hint">' + escapeHtml(tr('webview.jsonPathHint')) + '</span>'
+      ? '<span class="response-path-hint" title="' + escapeAttr(tr('webview.jsonPathHint')) + '">' + escapeHtml(tr('webview.jsonPathHint')) + '</span>'
       : (lang === 'xml' && !searchState.query
-        ? '<span class="response-path-hint">' + escapeHtml(tr('webview.xpathHint')) + '</span>'
+        ? '<span class="response-path-hint" title="' + escapeAttr(tr('webview.xpathHint')) + '">' + escapeHtml(tr('webview.xpathHint')) + '</span>'
         : '');
     const toolbarHtml = !isBinary
       ? '<div class="res-body-toolbar js-res-body-toolbar' + (showBody ? '' : ' hidden') + '" data-lang="' + lang + '">' +
@@ -662,7 +662,7 @@ function buildHttpResponseAreaHtml(tab) {
     const logCount = (tab.scriptResults?.logs || []).length;
     const firstFailedTest = failedTests[0] || null;
     const testsSummaryHtml = testResults.length > 0
-      ? '<div class="test-summary">' +
+      ? '<div class="test-summary' + (failedTests.length === 0 ? ' is-all-passed' : '') + '">' +
           '<span class="test-badge pass">' + escapeHtml(tfCount('webview.testSummaryPass', passedCount)) + '</span>' +
           '<span class="test-badge fail">' + escapeHtml(tfCount('webview.testSummaryFail', failedTests.length)) + '</span>' +
           '<span class="test-badge log">' + escapeHtml(tfCount('webview.testSummaryLogs', logCount)) + '</span>' +

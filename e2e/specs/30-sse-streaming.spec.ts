@@ -67,6 +67,7 @@ test.describe('E2E #30 SSE incremental responses', () => {
       await expect(frame.getByTestId('sse-state')).toContainText(/completed/i);
       await expect(frame.getByTestId('sse-event')).toHaveCount(1);
       await expect(frame.getByTestId('sse-event-data')).toHaveText('한글 😀\nsecond line');
+      await expect(frame.locator('html')).toHaveAttribute('data-arrival', '2xx');
       await expect(frame.locator('.sse-event-meta')).toContainText('custom');
       await expect(frame.locator('.sse-event-meta')).toContainText('fixture-한');
       await expect(frame.locator('.sse-event-meta')).toContainText('2500');
@@ -89,6 +90,9 @@ test.describe('E2E #30 SSE incremental responses', () => {
       await expect(frame.getByTestId('sse-state')).toContainText(/completed/i);
       await expect(frame.getByTestId('response-status')).toContainText('500');
       await expect(frame.getByTestId('sse-event-data')).toHaveText('ordinary SSE payload at HTTP 500');
+      await expect(frame.locator('html')).toHaveAttribute('data-arrival', 'error');
+      // 요약 줄도 다른 오류 응답과 같은 색이어야 한다 (다크 테마의 --sf-bad).
+      await expect(frame.getByTestId('response-status')).toHaveCSS('background-color', 'rgb(148, 34, 31)');
       expect(fixture.hits.filter(hit => hit.route === '/status-error')).toHaveLength(1);
     } finally { await fixture.close(); }
   });
@@ -103,6 +107,7 @@ test.describe('E2E #30 SSE incremental responses', () => {
       await clickSend(frame);
       await expect(frame.getByTestId('sse-state')).toContainText(/receiving/i);
       await expect(frame.getByTestId('sse-events')).toContainText('한글 😀 slow event');
+      await expect(frame.locator('html')).toHaveAttribute('data-arrival', '');
       await expect(frame.getByTestId('sse-events').locator('img,script')).toHaveCount(0);
       await expect(frame.getByTestId('stop-request')).toBeEnabled();
       await frame.locator('.js-sse-raw').click();
@@ -112,6 +117,7 @@ test.describe('E2E #30 SSE incremental responses', () => {
       await captureWindow(tessra.app, path.join(screenshotDir, 'receiving.png'));
       await frame.getByTestId('stop-request').click();
       await expect(frame.getByTestId('sse-state')).toContainText(/stopped|aborted|canceled/i);
+      await expect(frame.locator('html')).toHaveAttribute('data-arrival', '');
       await expect(frame.getByTestId('sse-state')).toContainText(/partial/i);
       await expect(frame.getByTestId('sse-events')).toContainText('initial fixture event');
       await expect.poll(() => fixture.timers.size).toBe(0);
@@ -128,6 +134,7 @@ test.describe('E2E #30 SSE incremental responses', () => {
       await fillUrl(frame, fixture.baseUrl + '/deadline');
       await clickSend(frame);
       await expect(frame.getByTestId('sse-state')).toContainText(/timeout|timed out/i);
+      await expect(frame.locator('html')).toHaveAttribute('data-arrival', 'error');
       await expect(frame.getByTestId('sse-state')).toContainText(/partial/i);
       await expect(frame.getByTestId('sse-events')).toContainText('initial fixture event');
       await expect.poll(() => fixture.timers.size).toBe(0);

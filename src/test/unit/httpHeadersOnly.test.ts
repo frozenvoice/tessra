@@ -3,6 +3,22 @@ import * as http from 'http';
 import * as net from 'net';
 import { HttpService } from '../../services/HttpService';
 
+function openClientSockets(url: string): number {
+  const port = new URL(url).port;
+  return [http.globalAgent.sockets, http.globalAgent.freeSockets]
+    .flatMap((group) => Object.entries(group))
+    .filter(([name]) => name.split(':').includes(port))
+    .reduce((count, [, open]) => count + (open?.length ?? 0), 0);
+}
+
+async function waitUntil(done: () => boolean, timeoutMs: number, message: string): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!done()) {
+    if (Date.now() >= deadline) { assert.fail(message); }
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 describe('HttpService headers-only stream cleanup', () => {
   it('returns headers and closes each endless response socket promptly', async () => {
     const sockets = new Set<net.Socket>();
@@ -37,11 +53,10 @@ describe('HttpService headers-only stream cleanup', () => {
           assert.strictEqual(response.headers['x-fixture'], 'endless');
           assert.strictEqual(response.body, '');
           assert.strictEqual(response.size, 0);
-          const closeDeadline = Date.now() + 500;
-          while (sockets.size > 0 && Date.now() < closeDeadline) {
-            await new Promise<void>((resolve) => setTimeout(resolve, 10));
-          }
-          assert.strictEqual(sockets.size, 0, `Request ${index + 1} left an endless response socket open (${chunksSent} chunks sent)`);
+          // 제품이 책임지는 것은 클라이언트 소켓이다. 닫히면 agent 목록에서 빠지고, 재사용 대기로 남아서도 안 된다.
+          await waitUntil(() => openClientSockets(url) === 0, 500, `Request ${index + 1} kept its client socket open`);
+          // 상대편이 끊김을 아는 시점은 OS가 정한다. Windows loopback은 0.5초를 넘기기도 한다.
+          await waitUntil(() => sockets.size === 0, 10000, `Request ${index + 1} left an endless response socket open (${chunksSent} chunks sent)`);
         } finally {
           clearTimeout(deadline);
           handle.abort();
@@ -54,5 +69,5 @@ describe('HttpService headers-only stream cleanup', () => {
       for (const socket of sockets) { socket.destroy(); }
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  });
+  }).timeout(60000);
 });

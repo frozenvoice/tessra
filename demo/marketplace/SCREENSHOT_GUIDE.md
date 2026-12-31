@@ -17,8 +17,8 @@ PNG는 사용자 승인 후에만 `frozenvoice-assets`의 `tessra/images/`에 �
 - 환경 이름: `Tessra Demo Environment`
 - 활성 환경: `Tessra Demo Environment`
 - 사용 변수: `baseUrl`, `echoUrl`, `htmlUrl`, `xmlUrl`, `wsBaseUrl`, `apiKey`, `bearerToken`
-- Quiet Instrument: Method → URL → Send 우선, status strip에 Env(`N vars`) / Defaults / Used N / Scripts·History cue (pill wall·soft-card·Send success-green 재도입 금지)
-- **네 장 동일:** VS Code theme, 창 크기, zoom, Quiet Instrument UI, Demo Collection / Environment
+- 노선(Route Line, `DESIGN.md`): Method → URL → Send 우선, status strip에 Env(`N vars`) / Defaults / Used N / Scripts·History cue (pill wall·soft-card·Send success-green 재도입 금지)
+- **네 장 동일:** VS Code theme, 창 크기, zoom, 노선 UI, Demo Collection / Environment
 - 권장 레이아웃: 왼쪽 Tessra 사이드바에 `Collections`, `Environments`, `History`가 보이고, 오른쪽에는 요청 패널이 넓게 보이도록 둔다. 터미널·디버그·토스트는 숨긴다.
 - 환경 활성화: Environments에서 `Tessra Demo Environment` → Set Active / `활성으로 설정`, 또는 `Tessra: Switch Environment`
 - 스테이징 출력: `tmp/marketplace-screenshots/screenshot-*.png` (gitignore)
@@ -42,7 +42,7 @@ PNG는 사용자 승인 후에만 `frozenvoice-assets`의 `tessra/images/`에 �
 
 1. `GET Users List`를 연다.
 2. URL이 `{{baseUrl}}/users?_limit=5`인지 확인한다.
-3. Quiet Instrument status strip(Env `N vars` 등)이 보이게 둔다.
+3. 노선 status strip(Env `N vars` 등)이 보이게 둔다.
 4. Send → 응답 `200` + JSON body.
 5. crop → `tmp/marketplace-screenshots/screenshot-main.png`
 
@@ -83,7 +83,7 @@ PNG는 사용자 승인 후에만 `frozenvoice-assets`의 `tessra/images/`에 �
 
 ### Must be visible
 
-- `POST`, `{{baseUrl}}/posts`, JSON highlight Body, Quiet Instrument strip
+- `POST`, `{{baseUrl}}/posts`, JSON highlight Body, 노선 strip
 
 ### Avoid
 
@@ -104,12 +104,12 @@ PNG는 사용자 승인 후에만 `frozenvoice-assets`의 `tessra/images/`에 �
 2. URL이 `{{htmlUrl}}`인지 확인한다.
 3. Send → `200`.
 4. 응답 영역에서 `Preview` 탭을 선택한다 (Offline HTML Preview).
-5. Quiet Instrument chrome이 Preview 주변에 보이게 프레임 → `tmp/marketplace-screenshots/screenshot-html-preview.png`
+5. 노선 chrome이 Preview 주변에 보이게 프레임 → `tmp/marketplace-screenshots/screenshot-html-preview.png`
 
 ### Must be visible
 
 - Preview 탭 + HTML 스냅샷
-- Quiet Instrument Method/URL/Send 또는 status strip (구형 pill UI 아님)
+- 노선 Method/URL/Send 또는 status strip (구형 pill UI 아님)
 - public HTML demo endpoint
 
 ### Avoid
@@ -122,26 +122,26 @@ PNG는 사용자 승인 후에만 `frozenvoice-assets`의 `tessra/images/`에 �
 - README 권장 위치: 네 번째 이미지
 - 파일명: `images/screenshot-history.png`
 - **우선:** History 사이드바 (Today/날짜 그룹 + 여러 GET/POST)
-- **허용:** Quiet Instrument Collection Runner 오버레이 (구형 Runner 금지). History가 영웅.
+- **허용:** 노선 Collection Runner 오버레이 (구형 Runner 금지). History가 영웅.
 
 ### History 촬영 (권장)
 
 1. `GET Users List`, `GET Posts with Query`, `POST Create Post`, `GET Example HTML`을 각각 Send해 History를 채운다 (필요 시 Echo GET/POST 추가).
 2. 왼쪽 `History` 뷰를 연다.
 3. `Today`(또는 날짜 그룹) 아래 여러 demo 항목이 보이게 사이드바를 넓힌다.
-4. 오른쪽에 Quiet Instrument 요청 패널이 보여도 되나 History가 주인공.
+4. 오른쪽에 노선 요청 패널이 보여도 되나 History가 주인공.
 5. crop → `tmp/marketplace-screenshots/screenshot-history.png`
 
-### Collection Runner (선택, Quiet Instrument만)
+### Collection Runner (선택, 노선만)
 
 1. `Tessra Demo Collection` 우클릭 → `Run All Requests`.
-2. 완료 요약·요청별 결과가 Quiet Instrument chrome으로 보이게 둔다.
+2. 완료 요약·요청별 결과가 노선 chrome으로 보이게 둔다.
 3. History 목록 또는 Runner 결과가 읽히도록 프레임한다 (구형 디자인 금지).
 
 ### Must be visible
 
 - History Today/그룹 + 여러 GET/POST (메서드·상태·URL 힌트)
-- Quiet Instrument (패널 또는 Runner)
+- 노선 (패널 또는 Runner)
 
 ### Avoid
 

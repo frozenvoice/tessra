@@ -41,10 +41,10 @@ Confirmed capabilities:
 - Safe Body type conversion on type change with non-empty content: Convert / Keep text / Cancel (structural pairs only; nested form, form-data files, and Binary invent/convert blocked)
 - Auth: none, Basic, Bearer, API Key (header/query)
 - Environments with recursive `{{variable}}` resolution; request substitution uses the active environment
-- Quiet Instrument request panel: Method → URL → Send primary path, quiet status strip, theme presets as color/token skins only
+- Route Line request panel: Method → URL → Send primary path on one method-colored surface, response result on its own colored surface, open tabs in a vertical list by default or in a horizontal row
 - Collections, folders, history pin/filter/prune, collection runner, response compare, codegen (`fetch`, `axios`, Java `HttpURLConnection`)
 - WebSocket `ws://` / `wss://` connect, text send, frame/message limits, optional protocol ping keepalive
-- Display language (`en` / `ko` / `ja`) and request panel theme presets
+- Display language (`en` / `ko` / `ja`)
 - Workspace backup schemaVersion `1` (collections, environments, active environment, default headers, workspace variables; not history or open tabs)
 
 Hard constraints future work must preserve:
@@ -68,7 +68,7 @@ Explicitly undecided / out of current product scope unless later confirmed:
 - Positioning language already in use: “local-first”, “offline-first”, “No login. No cloud sync. No paywalled core workflows.”
 - UI voice stays practical and concise; Tessra panel copy follows `tessra.displayLanguage`, while VS Code settings/command titles follow VS Code locale
 - Existing visual assets: activity bar icon `images/tessra-activitybar.svg`, Marketplace icon `images/icon.png`, remote screenshot set linked from README
-- Request-panel brand signature: thin blue→violet accent + tiny tesseract mark on Quiet Instrument status-strip context (not a redesign or marketing chrome)
+- Request-panel identity: method-colored departure surface and result-colored arrival surface, plus the tiny tesseract mark beside the environment name (`DESIGN.md`)
 
 ## Evidence on Hand
 

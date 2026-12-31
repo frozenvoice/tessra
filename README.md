@@ -324,13 +324,15 @@ Run `Tessra: Open Guide` to open the user guide inside VS Code.
 - This setting changes the Tessra UI itself, separate from the VS Code locale
 - You can also run `Tessra: Change Display Language` from the Command Palette
 
-### `tessra.requestPanelTheme`
+### `tessra.requestTabLayout`
 - Type: `string`
-- Default: `default`
-- Supported values: `default`, `minimal-cool`, `product`, `bold-color`
-- Color/token skin for the Tessra request panel webview (shared Quiet Instrument layout)
-- Presets only change accent color, method color intensity, subtle surface tint, and border contrast — not spacing, radius, or component structure
-- You can also run `Tessra: Change Request Panel Theme` from the Command Palette
+- Default: `vertical`
+- Supported values: `vertical`, `horizontal`
+- Shows open request tabs in a list on the left or in a row on top
+- The layout button at the end of the tab list changes the same setting. If a workspace already defines it, the button updates the workspace value
+- Panels narrower than 680 px always show tabs on top and keep your saved choice
+
+The request panel has one design that follows your VS Code light, dark or high contrast theme. The earlier `tessra.requestPanelTheme` setting is no longer used. A value left in your settings is ignored and can be removed.
 
 ### `tessra.workspaceProfile`
 - Type: `string`

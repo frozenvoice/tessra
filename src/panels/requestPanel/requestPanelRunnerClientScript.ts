@@ -122,6 +122,7 @@ function showRunnerSetup(msg) {
     '</div>';
 
   document.body.appendChild(runnerOverlay);
+  syncPanelWidthClasses();
 
   var delayInput = runnerOverlay.querySelector('.js-runner-delay');
   var iterationInput = runnerOverlay.querySelector('.js-runner-iterations');
@@ -244,13 +245,14 @@ function showRunner(msg) {
       '<span class="skip">' + escapeHtml(tr('webview.runSkipped')) + ': <b class="js-runner-skip" data-testid="runner-skipped">0</b></span>' +
       '<span class="js-runner-time"></span>' +
     '</div>' +
-    '<div class="runner-live-status">' +
+    '<div class="runner-live-status is-empty">' +
       '<div class="runner-live-title js-runner-live-title">' + escapeHtml(tr('webview.runStatus')) + '</div>' +
       '<div class="runner-live-copy js-runner-live-copy"></div>' +
     '</div>' +
     '<div class="runner-list js-runner-list"></div>';
 
   document.body.appendChild(runnerOverlay);
+  syncPanelWidthClasses();
 
   
   runnerOverlay.querySelector('.js-runner-stop').addEventListener('click', function() {
@@ -355,6 +357,12 @@ function showRunner(msg) {
   });
 }
 
+/** 진행 문구가 없을 때는 빈 띠가 남지 않게 접는다. */
+function syncRunnerLiveStatus() {
+  var copy = runnerOverlay.querySelector('.js-runner-live-copy');
+  runnerOverlay.querySelector('.runner-live-status')?.classList.toggle('is-empty', !copy?.textContent);
+}
+
 function updateRunnerStatus(msg) {
   if (!runnerOverlay) return;
   runnerStatusState = msg;
@@ -385,6 +393,7 @@ function updateRunnerStatus(msg) {
       copyEl.textContent = iterationLabel + ' · ' + prefix + ' · ' + attemptLabel;
     }
   }
+  syncRunnerLiveStatus();
   runnerOverlay.querySelectorAll('.runner-row').forEach(function(row) {
     row.classList.toggle('active', Number(row.dataset.idx) === Number(msg.index));
   });
@@ -421,6 +430,8 @@ function updateRunnerRow(msg) {
   list.appendChild(row);
 
   
+  runnerOverlay.classList.add('has-results');
+  if (!isPassed) runnerOverlay.classList.add('has-failure');
   runnerResults[msg.index] = { error: msg.error, response: msg.response, failed: !isPassed, requestIndex: msg.requestIndex, tests: tests };
 
   
@@ -450,6 +461,7 @@ function finishRunner(msg) {
   var stopBtn = runnerOverlay.querySelector('.js-runner-stop');
   if (stopBtn) stopBtn.classList.add('hidden');
   var hasResults = runnerResults.length > 0;
+  runnerOverlay.classList.toggle('is-finished', hasResults);
   var exportJsonBtn = runnerOverlay.querySelector('.js-runner-export-json');
   if (exportJsonBtn) exportJsonBtn.classList.toggle('hidden', !hasResults);
   var exportMdBtn = runnerOverlay.querySelector('.js-runner-export-md');
@@ -471,6 +483,7 @@ function finishRunner(msg) {
         ? tf('webview.runStoppedOnFailure', { count: msg.skipped || 0 })
         : '';
   }
+  syncRunnerLiveStatus();
   
   runnerOverlay.querySelector('.js-runner-time').textContent = tr('webview.runTime') + ': ' + msg.time + 'ms';
   var skipEl = runnerOverlay.querySelector('.js-runner-skip');

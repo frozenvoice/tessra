@@ -173,8 +173,14 @@ Body: {"env":"{{envName}}"}
 - `Tessra: Change Display Language` で `English`、`Korean`、`Japanese` を切り替えます。
 - Tessra のパネル、プロンプト、通知、このガイドはその設定に従います。
 - VS Code Settings のラベルと Command Palette のタイトルは VS Code locale に従います。
-- `Tessra: Change Request Panel Theme` で color/token skin（`default`、`minimal-cool`、`product`、`bold-color`）を切り替えます。
-- テーマ preset は accent と surface token だけを変え、パネルレイアウトは変えません。
+- リクエストパネルは VS Code のライト・ダーク・ハイコントラストテーマに従います。
+
+## リクエストタブの配置
+
+- リクエストタブは既定で左側の一覧に表示されます。
+- タブ一覧の端にある配置ボタン、または `tessra.requestTabLayout` 設定で上部に移動できます。
+- パネルの幅が狭い間は、タブを上部に表示します。
+- タブにフォーカスを置き、矢印キー・`Home`・`End` で移動し、`Enter` で開きます。
 
 ## キーボードショートカット
 

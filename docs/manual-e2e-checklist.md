@@ -38,7 +38,7 @@ Unusual OS / display-scaling context-menu behavior can still be spot-checked man
 
 ## Manual remaining
 
-- Visual quality, theme skins, long-text clipping
+- Visual quality in VS Code light, dark and high contrast themes, long-text clipping
 - Marketplace screenshots
 - Unusual OS / display scaling behavior
 - Deep Guide locale reading pass
@@ -189,18 +189,18 @@ Guide currency, URL/Params serialization, and Pin/Compare discoverability.
 - Open `Tessra: Open Guide` in English, Korean, and Japanese; confirm status strip / Pin+Compare+`⋯` / Body conversion / Workspace Backup / WebSocket wording matches the live panel (no topline chip-wall language).
 - With a URL that already has `?a=1` and a Params row `a=1`, Send once and confirm the final request URL does not duplicate `a`.
 - Confirm Response sticky summary still shows Pin / Compare; Copy / Save / Mode / metadata remain under `⋯`.
-- Spot-check Quiet Instrument primary path (Method → URL → Send), status strip environment/request-variable segments, one Body Convert/Keep/Cancel path, and Workspace Backup export validation (`schemaVersion` 1).
+- Spot-check the primary path (Method → URL → Send), status strip environment/request-variable segments, one Body Convert/Keep/Cancel path, and Workspace Backup export validation (`schemaVersion` 1).
 
 ## 1.0.10 Smoke (~10–15 min)
 
-Quiet Instrument layout and Body workflows. Keep as a deeper regression pass when touching request-panel chrome.
+Request panel layout and Body workflows. Keep as a deeper regression pass when touching request-panel chrome.
 
 - Confirm Method → URL → Send reads as the primary path; infrequent actions sit in overflow; no pill-wall meta chrome.
-- Confirm the status strip shows the environment variable count, applied default headers, referenced request variables, scripts/history-saving cues, and risk overrides; Env shows Tessra accent + tiny tesseract mark; click Environment to toggle the variable editor; click the request-variable segment to toggle Variable Usage in strip disclosure; expand disclosure for workspace profile / details.
+- Confirm the status strip shows the environment variable count, applied default headers, referenced request variables, scripts/history-saving cues, and risk overrides; Env shows the tiny tesseract mark; click Environment to toggle the variable editor; click the request-variable segment to toggle Variable Usage in strip disclosure; expand disclosure for workspace profile / details.
 - Toggle environment (or none); confirm strip updates and `{{variable}}` resolution still works.
 - Toggle script availability and Save to history; confirm strip cues update.
 - Confirm the applied default-header count and skipped-header state appear correctly; enable TLS insecure and confirm a warning segment.
-- Send a request and Stop an in-flight request; confirm response sticky summary owns success/error emphasis (Send stays host action color).
+- Send a request and Stop an in-flight request; confirm response sticky summary owns success/error emphasis (Send stays white with method-colored text and never turns green).
 - Confirm JSON Body mirror overlay highlights while typing; switch to XML and confirm overlay language switches; switch to raw and confirm overlay is off.
 - With non-empty JSON, change type to XML → Convert; confirm result. Undo restores previous type + content together.
 - Cancel and Keep text paths: Cancel keeps prior type; Keep text changes type without structural rewrite.
@@ -323,7 +323,10 @@ Quiet Instrument layout and Body workflows. Keep as a deeper regression pass whe
 ## Localization And Themes
 
 - Switch `tessra.displayLanguage` between `en`, `ko`, and `ja`; confirm panel labels, prompts, notifications, and the in-app guide update without losing request state.
-- Switch `tessra.requestPanelTheme` across `default`, `minimal-cool`, `product`, and `bold-color`; confirm layout/spacing/status-strip structure stay identical and only accent/method/surface/border tokens change.
+- Switch VS Code between light, dark and both high contrast themes; confirm method and response surfaces, text and focus outlines stay legible.
+- With `tessra.requestPanelTheme` still in `settings.json`, confirm the panel opens in the current design and the file is unchanged.
+- Toggle the request tab layout button and `tessra.requestTabLayout`; confirm typed text, focus and undo survive, the choice returns after reopening, and panels narrower than 680 px show tabs on top.
+- Open 20 or more request tabs in both layouts; confirm the active tab and its close button stay visible and selecting a visible tab does not move the list.
 - Confirm dense layouts remain usable at narrow panel widths and short panel heights.
 
 ## Final Checks

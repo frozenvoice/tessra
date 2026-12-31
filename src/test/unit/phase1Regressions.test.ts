@@ -35,7 +35,7 @@ function createRenderedClientScript(): string {
     }),
     dateLocale: 'en-US',
     displayLanguage: 'en',
-    requestPanelTheme: 'default',
+    requestTabLayout: 'vertical',
     sessionId: 'sess-1',
     profileName: 'default',
   });

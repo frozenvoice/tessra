@@ -25,6 +25,7 @@ describe('실행 컨텍스트와 저장소 통합', () => {
   let invalidate: () => void;
   let dispose: () => void;
   let writes: number;
+  let refreshTree: () => void;
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'tessra-execution-context-'));
@@ -54,13 +55,14 @@ describe('실행 컨텍스트와 저장소 통합', () => {
     storage.saveEnvironments = (values) => { writes++; saveEnvironments(values); };
     Panel!.storage = storage;
     Panel!.environmentProvider = { get activeEnvId() { return envId; }, refresh() {} } as never;
-    Panel!.historyProvider = { refresh() {} } as never;
+    refreshTree = () => undefined;
+    Panel!.historyProvider = { refresh: () => refreshTree() } as never;
     const panel = Object.create(Panel!.prototype) as {
       storageProfileName: string; executionGeneration: number; isDisposed: boolean;
       sendActiveVarsToWebview(): void; captureExecutionContext(): ExecutionContext;
       isExecutionContextCurrent(context: ExecutionContext): boolean;
       saveEnvironmentChanges(context: ExecutionContext, before: KeyValue[], after: KeyValue[]): void;
-      saveToHistory: RequestExecutorHost['saveToHistory']; invalidateExecutions(): void;
+      saveToHistory: RequestExecutorHost['saveToHistory']; refreshHistory(): void; invalidateExecutions(): void;
       requestExecutor: typeof executor; collectionRunner: { reset(): void }; webSocketManager: { disconnectAll(): void };
       pendingFlushResolvers: Map<string, (error?: Error) => void>;
     };
@@ -75,7 +77,7 @@ describe('실행 컨텍스트와 저장소 통합', () => {
       saveEnvironmentChanges: (context, before, after) => panel.saveEnvironmentChanges(context, before, after),
       saveToHistory: (request, response, timing, context) => {
         if (panel.isExecutionContextCurrent(context)) { panel.saveToHistory(request, response, timing, context); }
-      }, refreshHistory() {},
+      }, refreshHistory: () => panel.refreshHistory(),
     };
     executor = new Executor!({ send: () => {
       sends++;
@@ -113,6 +115,35 @@ describe('실행 컨텍스트와 저장소 통합', () => {
     assert.strictEqual(posted.filter(message => message.type === MessageType.ReceiveResponse).length, 1);
     assert.strictEqual(posted.filter(message => message.type === MessageType.ResponseError).length, 0);
     assert.strictEqual(fs.readdirSync(root).filter(name => name.startsWith('history.json.corrupt-')).length, 1);
+  });
+
+  it('history 쓰기가 실패해도 받은 응답을 표시하고 저장 실패만 알린다', async () => {
+    storage.updateHistory = () => { throw Object.assign(new Error('Synthetic locked file'), { code: 'EPERM' }); };
+    const pending = send(); await waitForSend(); resolveResponse(okResponse); await pending;
+    assert.strictEqual(posted.filter(message => message.type === MessageType.ReceiveResponse).length, 1);
+    assert.strictEqual(posted.filter(message => message.type === MessageType.ResponseError).length, 0);
+    assert.strictEqual(warnings.length, 1);
+    assert.match(warnings[0], /could not be saved to history \(EPERM\)/);
+  });
+
+  it('요청 중 저장소를 읽을 수 없게 되어 history 저장과 목록 갱신이 모두 실패해도 응답을 표시한다', async () => {
+    const pending = send(); await waitForSend();
+    const unavailable = () => { throw new Error('Workspace backup import is in progress'); };
+    storage.updateHistory = unavailable; refreshTree = unavailable;
+    resolveResponse(okResponse); await pending;
+    assert.strictEqual(posted.filter(message => message.type === MessageType.ReceiveResponse).length, 1);
+    assert.strictEqual(posted.filter(message => message.type === MessageType.ResponseError).length, 0);
+    assert.strictEqual(warnings.length, 1);
+  });
+
+  it('한 실행에서 history 저장이 계속 실패하면 한 번만 알리고 다음 실행에서는 다시 알린다', () => {
+    storage.updateHistory = () => { throw Object.assign(new Error('Synthetic locked file'), { code: 'EPERM' }); };
+    const request = { method: 'GET', url: 'http://127.0.0.1/fixture' } as never;
+    const run = host.captureExecutionContext();
+    host.saveToHistory(request, null, undefined, run); host.saveToHistory(request, null, undefined, run);
+    assert.strictEqual(warnings.length, 1);
+    host.saveToHistory(request, null, undefined, host.captureExecutionContext());
+    assert.strictEqual(warnings.length, 2);
   });
 
   it('스크립트 set/unset은 시작 환경에만 적용하고 무관한 사용자 편집을 보존한다', async () => {

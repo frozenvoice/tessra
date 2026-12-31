@@ -343,6 +343,7 @@ function expandClientScriptTemplate(
     'requestPanelClientScript should compose getRequestPanelPathVariablesClientScript()'
   );
   return clientScript
+    .split('${getRequestPanelTabsClientScript()}').join(extractTaggedTemplate(readSourceFile('src/panels/requestPanel/requestPanelTabsClientScript.ts'), '/*js*/'))
     .split('${getRequestPanelSseClientScript()}').join(extractTaggedTemplate(readSourceFile('src/panels/requestPanel/requestPanelSseClientScript.ts'), '/*js*/'))
     .split(bodyMarker).join(bodyClientScript)
     .split(responseMarker).join(responseClientScript)
@@ -363,6 +364,10 @@ function expandClientScriptTemplate(
 function extractHtmlTemplate(): string {
   const styles = extractTaggedTemplate(
     readSourceFile('src/panels/requestPanel/requestPanelStyles.ts'),
+    '/*css*/'
+  );
+  const routeStyles = extractTaggedTemplate(
+    readSourceFile('src/panels/requestPanel/requestPanelRouteStyles.ts'),
     '/*css*/'
   );
   const markup = extractTaggedTemplate(
@@ -448,17 +453,17 @@ function extractHtmlTemplate(): string {
   // Concatenation keeps ${...} inside markup/script as literals for renderHtml().
   return [
     '<!DOCTYPE html>\n',
-    '<html lang="${displayLanguage}">\n',
+    '<html lang="${displayLanguage}" data-tab-layout="${requestTabLayout}">\n',
     '<head>\n',
     '<meta charset="UTF-8"/>\n',
     '<meta name="viewport" content="width=device-width,initial-scale=1.0"/>\n',
     '<meta http-equiv="Content-Security-Policy" content="${csp}"/>\n',
     '<title>Tessra</title>\n',
     '<style nonce="${nonce}">\n',
-    styles,
+    styles.split('${getRequestPanelRouteStyles()}').join(routeStyles),
     '\n</style>\n',
     '</head>\n',
-    '<body data-panel-theme="${requestPanelTheme}">\n',
+    '<body>\n',
     markup,
     '\n\n<script nonce="${nonce}" src="${htmlPreviewUri}"></script>\n',
     '<script nonce="${nonce}">\n',
@@ -475,6 +480,7 @@ function readRequestPanelHtmlSources(): string {
   return [
     'src/panels/requestPanel/requestPanelHtml.ts',
     'src/panels/requestPanel/requestPanelStyles.ts',
+    'src/panels/requestPanel/requestPanelRouteStyles.ts',
     'src/panels/requestPanel/requestPanelMarkup.ts',
     'src/panels/requestPanel/requestPanelClientScript.ts',
     'src/panels/requestPanel/requestPanelBodyClientScript.ts',
@@ -501,7 +507,7 @@ function renderHtml(template: string): string {
     'bodyConversionUri',
     'htmlPreviewUri',
     'displayLanguage',
-    'requestPanelTheme',
+    'requestTabLayout',
     'sessionId',
     'profileName',
     'localizedStrings',
@@ -516,7 +522,7 @@ function renderHtml(template: string): string {
     bodyConversionUri: string,
     htmlPreviewUri: string,
     displayLanguage: string,
-    requestPanelTheme: string,
+    requestTabLayout: string,
     sessionId: string,
     profileName: string,
     localizedStrings: string,
@@ -532,7 +538,7 @@ function renderHtml(template: string): string {
     'bodyConversion.js',
     'htmlPreview.js',
     'en',
-    'default',
+    'vertical',
     'test-session',
     'default',
     JSON.stringify(TEST_STRINGS).replace(/</g, '\\u003c'),
@@ -872,7 +878,7 @@ describe('RequestPanel Webview', () => {
     assert.match(script, /function normalizeRequestType\(value, url\)/);
     assert.match(script, /function syncRequestTypeFromUrl\(tab\)/);
     assert.match(script, /syncAllRequestTypesFromUrls\(\);/);
-    assert.match(script, /for \(const tab of sorted\) \{[\s\S]*syncRequestTypeFromUrl\(tab\);[\s\S]*const tabMethod = isWebSocketTab\(tab\) \? 'WS' : tab\.method;/);
+    assert.match(script, /for \(const \[index, tab\] of sorted\.entries\(\)\) \{[\s\S]*syncRequestTypeFromUrl\(tab\);[\s\S]*const tabMethod = isWebSocketTab\(tab\) \? 'WS' : tab\.method;/);
     assert.match(script, /urlInputEl\.addEventListener\('input', function\(e\) \{[\s\S]*activeTab\.url = e\.target\.value;[\s\S]*syncRequestTypeFromUrl\(activeTab\);/);
     assert.match(script, /function renderWebSocketResponse\(tab\)/);
     assert.match(script, /function formatWebSocketCloseMessage\(msg\)/);
@@ -1140,6 +1146,7 @@ describe('RequestPanel Webview', () => {
       shouldEnableBodyJsonHighlight: (bodyType: string, isWebSocket: boolean) => !isWebSocket && (bodyType === 'json' || bodyType === 'xml'),
       bindContentEvents: () => undefined,
       syncPreviewFrame: () => undefined,
+      syncResponseTone: () => undefined,
       isRequestEditorCollapsed: () => false,
       applyManualRequestAreaHeight: () => undefined,
       applyAdaptiveRequestAreaHeight: () => undefined,
@@ -1677,8 +1684,7 @@ describe('RequestPanel Webview', () => {
   });
 
   it('injects display language resources into the webview', () => {
-    assert.ok(html.includes('<html lang="en">'), 'webview should render with the configured display language');
-    assert.ok(html.includes('<body data-panel-theme="default">'), 'webview should render with the configured request panel theme');
+    assert.ok(html.includes('<html lang="en" data-tab-layout="vertical">'), 'webview should render with the configured display language and tab layout');
     assert.match(script, /let i18n = \{/);
     assert.match(script, /let appDateLocale = "en-US";/);
     assert.match(script, /function tr\(key\)/);
@@ -1690,35 +1696,28 @@ describe('RequestPanel Webview', () => {
   it('updates localization without reloading the whole webview state', () => {
     assert.match(script, /function applyLocalizationUpdate\(msg\)/);
     assert.match(script, /if \(msg\.type === 'updateLocalization'\)/);
-    assert.match(script, /const REQUEST_PANEL_THEMES = \['default', 'minimal-cool', 'product', 'bold-color'\];/);
-    assert.match(script, /let currentRequestPanelTheme = "default";/);
-    assert.match(script, /function normalizeRequestPanelTheme\(theme\)/);
-    assert.match(script, /function applyRequestPanelTheme\(theme\)/);
-    assert.match(script, /document\.body\.setAttribute\('data-panel-theme', currentRequestPanelTheme\);/);
-    assert.match(script, /if \(typeof msg\.requestPanelTheme === 'string' && msg\.requestPanelTheme\) \{/);
     assert.match(script, /function knownDefaultTabNames\(\)/);
     assert.match(script, /if \(tab\.autoName \|\| isKnownDefaultTabName\(tab\.name\)\) \{/);
     assert.match(script, /updateStaticLocalizedText\(\);[\s\S]*renderTabBar\(\);[\s\S]*renderContent\(\);/);
   });
 
-  it('ships token-only color skins for the request panel theme presets', () => {
-    assert.match(htmlSource, /\/\* Theme presets: CSS custom properties only/);
-    assert.match(htmlSource, /body\[data-panel-theme="minimal-cool"\]\{[\s\S]*--tessra-brand-blue:#7dc8ff;[\s\S]*--tessra-accent:var\(--tessra-brand\);[\s\S]*--tessra-method-get:#5bbf6a;/);
-    assert.match(htmlSource, /body\[data-panel-theme="product"\]\{[\s\S]*--tessra-tone-info:#9fd3ff;[\s\S]*--tessra-label-accent:#9fd3ff;/);
-    assert.match(htmlSource, /\.req-tab\.active\{opacity:1;background:transparent;border-bottom:3px solid var\(--vscode-focusBorder\);box-shadow:none\}/);
-    assert.doesNotMatch(htmlSource, /\.req-tab\.active\{[^}]*linear-gradient/);
+  it('ships one request panel design without preset switches', () => {
+    assert.doesNotMatch(htmlSource, /data-panel-theme|requestPanelTheme/);
     assert.match(htmlSource, /@media \(prefers-reduced-motion: reduce\)/);
     assert.match(htmlSource, /\.runner-bar-fill\{[^}]*transform:scaleX\(0\);[^}]*transition:transform/);
     assert.doesNotMatch(htmlSource, /\.runner-bar-fill\{[^}]*transition:width/);
     assert.match(htmlSource, /\.default-headers-summary:focus-visible/);
     assert.match(htmlSource, /\.status-strip-link:focus-visible/);
     assert.match(htmlSource, /--tessra-json-key:var\(--vscode-debugTokenExpression-name\)/);
-    assert.match(htmlSource, /body\[data-panel-theme="bold-color"\]\{[\s\S]*--tessra-status-2xx:#7ff09f;[\s\S]*--tessra-json-key:var\(--vscode-debugTokenExpression-name\);/);
-    assert.match(htmlSource, /\.tab\.active\{opacity:1;background:transparent;box-shadow:inset 0 -2px 0 var\(--tessra-accent/);
-    assert.doesNotMatch(htmlSource, /body\[data-panel-theme="minimal-cool"\] \.tab\.active\{/);
-    assert.doesNotMatch(htmlSource, /body\[data-panel-theme="product"\] \.settings-group-title/);
-    assert.doesNotMatch(htmlSource, /body\[data-panel-theme="bold-color"\] \.status-2xx\{/);
-    assert.doesNotMatch(htmlSource, /body\[data-panel-theme="[^"]+"\][^{]*\{[^}]*(padding|margin|border-radius|box-shadow|linear-gradient|glow):/);
+  });
+
+  it('keeps request panel styles within what the minimum supported VS Code can parse', () => {
+    const css = html.slice(html.indexOf('<style'), html.indexOf('</style>'));
+    // engines.vscode(^1.74.0)의 Chromium에 없는 선택자가 섞이면 규칙 묶음 전체가 버려진다.
+    assert.doesNotMatch(css, /:has\(/);
+    // 크기 기준 @container도 무시된다. 상태 스트립의 옛 두 규칙 말고는 폭 클래스를 쓴다.
+    assert.deepStrictEqual(css.match(/@container[^{]*/g), ['@container status-strip (max-width: 480px)', '@container status-strip (max-width: 360px)']);
+    assert.match(css, /@supports not \(color:\s*color-mix\(/);
   });
 
   it('preserves auto-generated tab names across restore so localization can update them after restart', () => {
@@ -2029,7 +2028,7 @@ describe('RequestPanel Webview', () => {
     assert.match(script, /applyAdaptiveRequestAreaHeight\(reqArea, splitEl, dividerEl, progressEl, activeTab\);/);
     assert.match(script, /if \(savedHeight && !isRequestEditorCollapsed\(tab\)\) \{[\s\S]*?\} else \{[\s\S]*?applyAdaptiveRequestAreaHeight\(\s*adaptiveReqArea,\s*mainContent\.querySelector\('\.split'\),/);
     assert.match(htmlSource, /\.res-area\{flex:1 1 0;min-height:0;overflow:auto;display:flex;flex-direction:column;padding:0 10px\}/);
-    assert.match(htmlSource, /\.res-empty-shell\{flex:1;min-height:0;overflow:auto;padding:8px 0 12px\}/);
+    assert.match(htmlSource, /\.res-empty-shell\{flex:1;min-height:0;overflow:auto;[^}]*\}/);
     assert.match(htmlSource, /\.var-usage\{display:flex;align-items:center;gap:6px;padding:0;flex-wrap:wrap\}/);
     assert.match(htmlSource, /\.json-body\{background:var\(--vscode-editor-background\);padding:8px 10px;border-radius:2px;/);
     assert.match(htmlSource, /\.json-tree\{background:var\(--vscode-editor-background\);padding:8px 10px;border-radius:2px;/);
@@ -3161,7 +3160,7 @@ describe('RequestPanel Webview', () => {
     assert.doesNotMatch(script, /class="script-helper-card/);
     assert.doesNotMatch(htmlSource, /\.default-headers-banner-title\{[^}]*text-transform:uppercase/);
     assert.match(script, /data-template="testCaptureValue"/);
-    assert.match(htmlSource, /\.req-area\{flex:1 1 0;min-height:0;overflow:hidden;padding:2px 8px;display:flex;flex-direction:column\}/);
+    assert.match(htmlSource, /\.req-area\{flex:1 1 0;min-height:0;overflow:hidden;[^}]*display:flex;flex-direction:column\}/);
     assert.match(htmlSource, /\.url-bar\{display:flex;flex-wrap:wrap;gap:6px;/);
     assert.match(htmlSource, /\.url-primary-group\{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 200px\}/);
     assert.match(htmlSource, /\.url-action-group\{display:flex;align-items:center;justify-content:flex-end;gap:4px;flex:0 0 auto;margin-left:auto\}/);
@@ -3177,9 +3176,8 @@ describe('RequestPanel Webview', () => {
     assert.match(script, /class="url-action-group"/);
     assert.match(script, /data-testid="request-overflow"/);
     assert.match(script, /data-testid="request-overflow-menu"/);
-    assert.match(htmlSource, /\.divider-grip\{position:relative;z-index:1;display:inline-flex;align-items:center;gap:3px;padding:1px 6px;/);
+    assert.match(htmlSource, /\.divider-grip\{position:relative;z-index:1;display:inline-flex;align-items:center;/);
     assert.match(htmlSource, /\.json-body\{background:var\(--vscode-editor-background\);padding:8px 10px;border-radius:2px;/);
-    assert.match(htmlSource, /\.runner-row\.method-GET::before\{background:linear-gradient\(180deg,rgba\(78,201,78,.8\),rgba\(78,201,78,.18\)\)\}/);
     assert.match(htmlSource, /\.env-editor\.linked-focus-active(?:,[^{]+)?\{border-color:var\(--vscode-focusBorder\)\}/);
     assert.match(htmlSource, /\.status-strip-detail-block\.linked-focus-active/);
     assert.match(htmlSource, /@media \(max-height: 820px\)\{/);

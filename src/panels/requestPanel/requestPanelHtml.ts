@@ -3,6 +3,7 @@ import { LocalizationService } from '../../services/LocalizationService';
 import { getRequestPanelClientScript } from './requestPanelClientScript';
 import { getRequestPanelMarkup } from './requestPanelMarkup';
 import { getRequestPanelStyles } from './requestPanelStyles';
+import { getConfiguredRequestTabLayout } from './requestTabLayoutSetting';
 
 export interface RequestPanelHtmlInput {
   webview: vscode.Webview;
@@ -33,7 +34,7 @@ export function getRequestPanelHtml(input: RequestPanelHtmlInput): string {
     vscode.Uri.joinPath(extensionUri, 'dist', 'requestPanelClient.js')
   );
   const displayLanguage = LocalizationService.getDisplayLanguage();
-  const requestPanelTheme = LocalizationService.getRequestPanelTheme();
+  const requestTabLayout = getConfiguredRequestTabLayout();
   const localizedStrings = JSON.stringify(LocalizationService.getStrings(displayLanguage)).replace(/</g, '\\u003c');
   const dateLocale = LocalizationService.getDateLocale(displayLanguage);
   const csp = [
@@ -50,14 +51,14 @@ export function getRequestPanelHtml(input: RequestPanelHtmlInput): string {
     localizedStrings,
     dateLocale,
     displayLanguage,
-    requestPanelTheme,
+    requestTabLayout,
     sessionId: input.sessionId ?? '',
     profileName: input.profileName ?? 'default',
     allowInsecureCertificates: input.allowInsecureCertificates === true,
   });
 
   return /*html*/ `<!DOCTYPE html>
-<html lang="${displayLanguage}">
+<html lang="${displayLanguage}" data-tab-layout="${requestTabLayout}">
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
@@ -67,7 +68,7 @@ export function getRequestPanelHtml(input: RequestPanelHtmlInput): string {
 ${styles}
 </style>
 </head>
-<body data-panel-theme="${requestPanelTheme}">
+<body>
 ${markup}
 
 <script nonce="${nonce}" src="${clientRuntimeUri}"></script>

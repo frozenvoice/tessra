@@ -249,6 +249,7 @@ export enum MessageType {
   OpenDefaultHeaders = 'openDefaultHeaders',
   SwitchEnvironment = 'switchEnvironment',
   ChangeWorkspaceProfile = 'changeWorkspaceProfile',
+  SetRequestTabLayout = 'setRequestTabLayout',
   OpenResponseUrl = 'openResponseUrl',
   OpenGuide = 'openGuide',
   FlushedTabState = 'flushedTabState',
@@ -267,6 +268,7 @@ export enum MessageType {
   LoadEnvironment = 'loadEnvironment',
   UpdateActiveEnv = 'updateActiveEnv',
   UpdateLocalization = 'updateLocalization',
+  UpdateRequestTabLayout = 'updateRequestTabLayout',
   LoadDefaultHeaders = 'loadDefaultHeaders',
   SaveRequestResult = 'saveRequestResult',
   SaveResponseBodyResult = 'saveResponseBodyResult',
@@ -489,6 +491,11 @@ export interface OpenResponseUrlMessage {
   url: string;
 }
 
+export interface SetRequestTabLayoutMessage {
+  type: MessageType.SetRequestTabLayout;
+  layout: string;
+}
+
 export interface ChangeWorkspaceProfileMessage {
   type: MessageType.ChangeWorkspaceProfile;
 }
@@ -607,8 +614,12 @@ export interface UpdateLocalizationMessage {
   displayLanguage: string;
   strings: Record<string, string>;
   dateLocale: string;
-  requestPanelTheme?: string;
   allowInsecureCertificates?: boolean;
+}
+
+export interface UpdateRequestTabLayoutMessage {
+  type: MessageType.UpdateRequestTabLayout;
+  layout: string;
 }
 
 export interface LoadDefaultHeadersMessage {
@@ -687,6 +698,7 @@ export type IncomingWebviewMessage =
   | OpenDefaultHeadersMessage
   | SwitchEnvironmentMessage
   | ChangeWorkspaceProfileMessage
+  | SetRequestTabLayoutMessage
   | OpenResponseUrlMessage
   | OpenGuideMessage
   | FlushedTabStateMessage
@@ -704,6 +716,7 @@ export type OutgoingWebviewMessage =
   | LoadEnvironmentMessage
   | UpdateActiveEnvMessage
   | UpdateLocalizationMessage
+  | UpdateRequestTabLayoutMessage
   | LoadDefaultHeadersMessage
   | PickFileResultMessage
   | FlushTabStateMessage

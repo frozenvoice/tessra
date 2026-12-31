@@ -158,12 +158,11 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 - Tessra UI 자체는 VS Code locale과 분리되어 동작
 - 설정 레이블과 Command Palette 명령 이름은 VS Code locale을 계속 따름
 
-### 요청 패널 테마
-- `tessra.requestPanelTheme` 설정으로 요청 패널 webview 테마 프리셋 전환
-- 지원 프리셋: `default`, `minimal-cool`, `product`, `bold-color`
-- 프리셋은 Quiet Instrument 레이아웃/간격/구조를 공유하며 액센트·메서드 강도·표면 틴트·테두리 대비(색상/토큰)만 변경
-- Command Palette에서 `Tessra: Change Request Panel Theme` 제공
-- 열린 요청 패널에서도 즉시 테마가 반영되도록 유지
+### 요청 패널 디자인과 탭 배치
+- 디자인은 노선(Route Line) 하나이며 VS Code의 라이트·다크·고대비 테마를 따른다. 테마 프리셋은 없다. 설정에 남은 `tessra.requestPanelTheme` 값은 팀이 공유하는 파일일 수 있어 읽지도 지우지도 않는다.
+- `tessra.requestTabLayout`(`vertical` 기본 / `horizontal`)으로 요청 탭을 왼쪽 목록이나 위쪽 한 줄에 표시한다. 탭 목록 끝의 버튼은 이미 값이 정의된 범위에 저장하고, 저장에 실패하면 현재 설정으로 되돌린다.
+- 폭이 680px보다 좁으면 저장값을 유지한 채 가로로 표시한다. 폭 구간은 탭 목록을 뺀 내용 칸 폭으로 `<html>`의 `w-max-*` 클래스에 둔다.
+- 배치 전환은 `setRequestTabLayout` / `updateRequestTabLayout` 메시지만 쓰고 `renderContent()`를 호출하지 않는다. 포커스·undo·한글 조합이 유지되어야 한다.
 
 ### 워크스페이스 프로필
 - `tessra.workspaceProfile` 설정으로 로컬 저장 프로필 전환
@@ -183,10 +182,11 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 - HTTP 실행은 `src/panels/requestPanel/RequestExecutor.ts`, 컬렉션 러너는 `src/panels/requestPanel/CollectionRunner.ts`, WebSocket 세션 관리는 `src/panels/requestPanel/WebSocketManager.ts`가 담당한다
 - highlight.js 관련 리소스는 `src/webview/hljs.ts`에서 관리한다
 - Body 타입 변환은 `src/services/BodyConversionService.ts`, webview 노출은 `src/webview/bodyConversion.ts` (`dist/bodyConversion.js`)
-- 요청 패널 시각 계약은 `DESIGN.md` Quiet Instrument; 제품 범위는 `PRODUCT.md`
+- 요청 패널 시각 계약은 `DESIGN.md` 노선(Route Line); 제품 범위는 `PRODUCT.md`. 구조 CSS는 `requestPanelStyles.ts`, 노선 스타일은 그 뒤에 붙는 `requestPanelRouteStyles.ts`에 둔다
+- 요청 탭 배치는 `src/webview/client/requestTabLayout.ts`(순수 판정)·`requestPanelTabsClientScript.ts`(DOM)·`requestTabLayoutSetting.ts`(설정)로 나뉜다
 - HTTP 요청 실행은 `src/services/HttpService.ts`
 - WebSocket 프레임/handshake 처리는 Node.js 내장 `net` / `tls` 기반 `src/services/WebSocketService.ts`에서 담당한다
-- storage는 `src/services/StorageService.ts`. History는 파일 경로별 immutable snapshot과 count를 재사용하며 매 조회에서 metadata로 외부 변경·삭제·복원을 확인한다. 수정용 `getHistory()`는 중첩 복사본을 반환한다. 저장은 요청 완료 시 동기식 임시 파일+rename을 유지하며 성공 후 캐시를 무효화한다. 다음 조회에서 실제 파일을 읽고 검증한 snapshot을 생성하며, 저장했던 메모리 내용에 외부 교체 파일의 metadata를 연결하지 않는다.
+- storage는 `src/services/StorageService.ts`. History는 파일 경로별 immutable snapshot과 count를 재사용하며 매 조회에서 metadata로 외부 변경·삭제·복원을 확인한다. 수정용 `getHistory()`는 중첩 복사본을 반환한다. 저장은 요청 완료 시 동기식 임시 파일+rename을 유지하며, Windows에서 다른 프로세스가 읽는 동안 거절된 rename은 대상이 바뀌지 않았을 때만 합계 0.5초 안에서 다시 시도한다. 끝까지 막힌 대상은 30초 동안 기다리지 않는다. 읽은 목록을 고쳐 저장하는 변경은 `updateHistory()`로 하며, 그 사이 다른 창이 저장했으면 다시 읽어 적용한다. 기록 저장에 실패해도 받은 응답은 표시한다. 성공 후 캐시를 무효화한다. 다음 조회에서 실제 파일을 읽고 검증한 snapshot을 생성하며, 저장했던 메모리 내용에 외부 교체 파일의 metadata를 연결하지 않는다.
 - scripts는 `src/services/ScriptRunner.ts`
 - import/export는 `src/services/ImportExportService.ts`
 - compare는 `src/services/ResponseCompareService.ts`
@@ -195,9 +195,9 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 
 ## 품질 기준
 - 요청 패널 UI는 탭, 주요 액션, 행 삭제 버튼, 응답 액션 메뉴의 키보드 접근성과 포커스 표시를 유지한다
-- 수동 E2E 검증 범위는 `docs/manual-e2e-checklist.md` 기준으로 관리한다 (릴리스 전 최신 버전 Smoke 섹션 포함). stable UI E2E는 `npm run test:e2e` 기준 **42개 / 35파일**이며 Collection Runner·보고서, WebSocket, 환경·헤더·Auth·Scripts·Settings·Path Variables, 좁은 패널 geometry, Body scroll ownership, 응답 키보드 탐색, 초안·탭 복제·timer 보존, 스크립트 신뢰 대화상자·입력 포커스 유지, 실행 환경·프로필 격리, HTML·이미지 Preview, History 연속 완료·핀·필터·삭제, multipart, 응답 charset·경고, 전체 네트워크 deadline을 포함한다. 수동 전체 CI는 `test:e2e:ui-regressions`(#18/#19/#20) critical UI regression contracts를 전체 suite 전에 별도 step으로 실행한다.
+- 수동 E2E 검증 범위는 `docs/manual-e2e-checklist.md` 기준으로 관리한다 (릴리스 전 최신 버전 Smoke 섹션 포함). stable UI E2E는 `npm run test:e2e` 기준 **45개 / 36파일**이며 요청 탭 배치, Collection Runner·보고서, WebSocket, 환경·헤더·Auth·Scripts·Settings·Path Variables, 좁은 패널 geometry, Body scroll ownership, 응답 키보드 탐색, 초안·탭 복제·timer 보존, 스크립트 신뢰 대화상자·입력 포커스 유지, 실행 환경·프로필 격리, HTML·이미지 Preview, History 연속 완료·핀·필터·삭제, multipart, 응답 charset·경고, 전체 네트워크 deadline을 포함한다. 수동 전체 CI는 `test:e2e:ui-regressions`(#18/#19/#20) critical UI regression contracts를 전체 suite 전에 별도 step으로 실행한다.
 - UI 품질 원칙: DOM visible만으로 layout PASS 금지, popup/menu viewport geometry 검증, variable warning은 occurrence resolution 기준, scrollable editor는 scroll owner 수 + wheel interaction 검증, Request Panel layout은 narrow-width/short-height BrowserWindow에서 검증.
-- Quiet Instrument 계약: pill wall / soft-card / Send success-green 재도입 금지
+- 노선(Route Line) 계약: 색면은 출발·도착 두 곳만. pill wall / soft-card / Send success-green / 테마 프리셋 재도입 금지
 
 ## 빌드 / 테스트
 `typecheck`는 extension, browser(`tsconfig.webview.json`, DOM/no Node globals), unit test를 각각 검사한다. 로컬 설치 VSIX smoke와 합성 History benchmark 절차, 변경별 회귀 선택은 `docs/testing.md`를 따른다.

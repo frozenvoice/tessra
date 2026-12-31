@@ -22,9 +22,9 @@ function extractHeadings(markdown: string): string[] {
 const GUIDE_FILES = ['GUIDE.md', 'GUIDE.ko.md', 'GUIDE.ja.md'] as const;
 
 const EXPECTED_SECTION_COUNT = {
-  'GUIDE.md': 18,
-  'GUIDE.ko.md': 18,
-  'GUIDE.ja.md': 18,
+  'GUIDE.md': 19,
+  'GUIDE.ko.md': 19,
+  'GUIDE.ja.md': 19,
 } as const;
 
 const STALE_PHRASES = [
@@ -104,7 +104,7 @@ describe('In-app Guide content parity', () => {
       { name: 'variables.json', pattern: /variables\.json/ },
       { name: 'Pin and Compare', pattern: /`Pin`.*`Compare`|`Pin`과 `Compare`|`Pin` と `Compare`/ },
       { name: 'More menu', pattern: /⋯/ },
-      { name: 'request panel theme', pattern: /Request Panel Theme|request panel theme|リクエストパネル/ },
+      { name: 'request tab layout', pattern: /tessra\.requestTabLayout/ },
     ];
 
     for (const fileName of GUIDE_FILES) {

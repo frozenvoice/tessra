@@ -13,19 +13,19 @@ export async function runCommand(page: Page, commandLabel: string): Promise<void
   // Prefer `.input` class — a bare `input` also matches the hidden quick-input checkbox.
   const input = page.locator('.quick-input-widget .input');
   // 위 클릭 지점이 webview면 늦게 도착한 focus가 막 열린 palette를 닫을 수 있어 다시 연다.
+  // 항목을 누르기 직전에 닫히기도 하므로 클릭까지 한 묶음으로 다시 시도한다.
+  const option = page.locator('.quick-input-list .monaco-list-row').filter({ hasText: commandLabel }).first();
   for (let attempt = 1; ; attempt++) {
     await page.keyboard.press(isMac ? 'Meta+Shift+P' : 'Control+Shift+P');
     try {
       await input.waitFor({ state: 'visible', timeout: 20000 });
       await input.fill(`> ${commandLabel}`, { timeout: 5000 });
+      await option.click({ timeout: 10000 });
       break;
     } catch (error) {
       if (attempt >= 3) { throw error; }
     }
   }
-  const option = page.locator('.quick-input-list .monaco-list-row').filter({ hasText: commandLabel }).first();
-  await option.waitFor({ state: 'visible', timeout: 30000 });
-  await option.click();
   // 이전 command palette의 닫힘과 다음 quick input의 열림을 구분한다.
   await option.waitFor({ state: 'hidden', timeout: 30000 });
 }

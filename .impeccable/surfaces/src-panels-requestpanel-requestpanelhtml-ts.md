@@ -11,7 +11,7 @@ related_targets: ["src/panels/RequestPanel.ts"]
 **Operate** - VS Code Webview API client. Task completion (compose -> send/connect -> inspect -> iterate) outranks expression.
 
 ## Selected direction
-**The Quiet Instrument** - full visual-world replacement. Current `requestPanelHtml.ts` look is anti-reference. Shared layout/spacing/hierarchy; theme presets = color/token variation only.
+**노선 (Route Line)** - replaces The Quiet Instrument. The method color fills one departure surface (active tab, status strip, URL row) and the result color fills one arrival surface (response summary). One design for all VS Code themes; no theme presets. `DESIGN.md` is the contract.
 
 ## Job
 Developers and API workers inside VS Code compose HTTP/WebSocket requests, resolve `{{variables}}`, send or connect, inspect responses, and iterate without leaving the editor - local-first, no login/cloud/telemetry.
@@ -21,11 +21,11 @@ Primary path Method -> URL -> Send -> Request editing -> Response is visually do
 
 ## Scope
 - **In:** Full request panel visual/IA redesign (tabs, status strip, URL row, request editor, adaptive split, response chrome, empty/loading/error/WS presentation).
-- **Preserved contracts:** Features, data flow, `postMessage` protocol, keyboard (incl. Ctrl/Cmd+Enter), Body undo/redo, Collection Runner, WebSocket, env vars, response viewer tabs, i18n, theme preset *setting*, a11y focus on tabs/primary actions/row delete/response menus.
-- **Out / anti-goals:** Polishing old pills/cards/glows; four preset layouts; airy SaaS density; inventing product claims; changing storage/network principles; new protocols (GraphQL, cookie jar, etc.) unless separately confirmed.
+- **Preserved contracts:** Features, data flow, `postMessage` protocol, keyboard (incl. Ctrl/Cmd+Enter), Body undo/redo, Collection Runner, WebSocket, env vars, response viewer tabs, i18n, a11y focus on tabs/primary actions/row delete/response menus.
+- **Out / anti-goals:** Polishing old pills/cards/glows; theme presets; airy SaaS density; inventing product claims; changing storage/network principles; new protocols (GraphQL, cookie jar, etc.) unless separately confirmed.
 
 ## Structure (regions)
-1. Tab bar
+1. Request tabs (vertical list by default, horizontal row by choice or below 680px)
 2. Status strip (Env / vars / defaults / preflight; hover/expand)
 3. URL action row (Method / URL / Send + overflow)
 4. Request editor tabs + canvas (HEADERS: `DEFAULT HEADERS · N · Manage` one-liner)
@@ -41,7 +41,7 @@ Primary path Method -> URL -> Send -> Request editing -> Response is visually do
 5. Default headers one-liner; kv-rows primary
 6. Variable usage contextual / disclosure - not permanent card
 7. Compare/Mode/infrequent -> overflow/secondary
-8. Theme presets = tokens only on one structure
+8. One design that follows VS Code light, dark and high contrast themes
 9. Compact editor density
 10. Preserve all functional contracts
 

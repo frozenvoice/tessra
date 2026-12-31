@@ -4,6 +4,8 @@
 
 ### New features
 
+- Redesign the request panel around the request method color and the response result color, for VS Code light, dark and high contrast themes.
+- Show open request tabs in a list on the left by default, with a layout button and `tessra.requestTabLayout` to show them on top.
 - Import OpenAPI and Swagger documents from bounded-subset YAML as well as JSON, with duplicate-key line diagnostics.
 - Generate Python requests, Go net/http and PowerShell Invoke-RestMethod code.
 - Inspect per-assertion Collection Runner results and export JSON or Markdown reports.
@@ -11,6 +13,10 @@
 - Preview signature-checked PNG, JPEG, GIF and WebP responses.
 - Import cURL from the clipboard and parse PowerShell backtick line continuations.
 - Extend script assertions with response metrics, headers, status ranges, JSON, type, length and numeric checks, and add `pm.time.iso()`.
+
+### Removed
+
+- Remove the four request panel themes, the `tessra.requestPanelTheme` setting and its command. Saved values are ignored and settings files are left unchanged.
 
 ### Improvements
 
@@ -21,6 +27,8 @@
 
 ### Fixed
 
+- Keep the tab list position when selecting a request tab, and close tabs to the right in the order shown on screen.
+- Retry saves for up to half a second when Windows refuses to replace a file that another process is reading, and keep showing the response when its history entry cannot be saved.
 - Resolve collection mutations against the selected owner. Refuse ambiguous imported IDs and vanished destinations before modifying another item.
 - Refuse environment rename or delete when its imported ID identifies multiple environments, and display collection/environment command storage errors.
 - Send one Runner export message per click, release WebSocket fragments during disconnect, and bound the wait for the peer to close.

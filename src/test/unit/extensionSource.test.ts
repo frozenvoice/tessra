@@ -32,7 +32,7 @@ describe('extension source', () => {
     assert.match(source, /skipDefaultHeaders:\s*node\.item\.request\.skipDefaultHeaders === true/);
   });
 
-  it('registers dedicated import picker, OpenAPI import, request panel theme, and workspace profile commands', () => {
+  it('registers dedicated import picker, OpenAPI import, and workspace profile commands', () => {
     assert.match(source, /registerCommand\('tessra\.importData'/);
     assert.match(source, /picker\.selectImportAction/);
     assert.match(source, /picker\.importWorkspaceBackup/);
@@ -46,11 +46,6 @@ describe('extension source', () => {
     assert.match(source, /DotEnvService\.createUniqueEnvironmentName\(/);
     assert.match(source, /Does not change the active environment/);
     assert.doesNotMatch(source, /setActiveEnvironment\([^\)]*imported/);
-    assert.match(source, /registerCommand\('tessra\.changeRequestPanelTheme'/);
-    assert.match(source, /SUPPORTED_REQUEST_PANEL_THEMES\.map\(\(theme\)/);
-    assert.match(source, /picker\.selectRequestPanelTheme/);
-    assert.match(source, /info\.requestPanelThemeUpdated/);
-    assert.match(source, /update\(\s*'requestPanelTheme'/);
     assert.match(source, /registerCommand\('tessra\.changeWorkspaceProfile'/);
     assert.match(source, /picker\.workspaceProfileDefaultDescription/);
     assert.match(source, /info\.workspaceProfileCreated/);
@@ -100,15 +95,15 @@ describe('extension source', () => {
     assert.match(source, /scriptsTrusted: hasScripts \? false : true,/);
   });
 
-  it('refreshes the current panel when the request panel theme changes and reloads storage when the workspace profile changes', () => {
-    assert.match(source, /const inspected = config\.inspect<string>\('requestPanelTheme'\);/);
-    assert.match(source, /if \(inspected\.globalValue === 'glossy'\) \{/);
-    assert.match(source, /config\.update\('requestPanelTheme', 'default', vscode\.ConfigurationTarget\.Global\)/);
-    assert.match(source, /if \(inspected\.workspaceValue === 'glossy'\) \{/);
-    assert.match(source, /config\.update\('requestPanelTheme', 'default', vscode\.ConfigurationTarget\.Workspace\)/);
-    assert.match(source, /const requestPanelThemeChanged = event\.affectsConfiguration\('tessra\.requestPanelTheme'\);/);
-    assert.match(source, /if \(!displayLanguageChanged && !requestPanelThemeChanged && !insecureCertificatesChanged && !workspaceProfileChanged\) \{ return; \}/);
-    assert.match(source, /if \(displayLanguageChanged \|\| requestPanelThemeChanged \|\| insecureCertificatesChanged\) \{[\s\S]*RequestPanel\.refreshCurrentPanel\(\);/);
+  it('leaves saved values of the removed request panel theme setting untouched', () => {
+    // 팀이 공유하는 settings.json일 수 있으므로 읽지도 지우지도 않는다.
+    assert.doesNotMatch(source, /requestPanelTheme/i);
+  });
+
+  it('moves request tabs without redrawing the editor and reloads storage when the workspace profile changes', () => {
+    assert.match(source, /if \(event\.affectsConfiguration\('tessra\.requestTabLayout'\)\) \{ RequestPanel\.refreshRequestTabLayout\(\); \}/);
+    assert.match(source, /if \(!displayLanguageChanged && !insecureCertificatesChanged && !workspaceProfileChanged\) \{ return; \}/);
+    assert.match(source, /if \(displayLanguageChanged \|\| insecureCertificatesChanged\) \{\s*RequestPanel\.refreshCurrentPanel\(\);/);
     assert.match(source, /event\.affectsConfiguration\('tessra\.workspaceProfile'\)/);
     assert.match(source, /refreshWorkspaceScopedState\(\{ reloadPanel: true \}\);/);
     assert.match(source, /RequestPanel\.reloadCurrentPanelForStorageChange\(\)/);

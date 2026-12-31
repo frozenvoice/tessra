@@ -10,19 +10,20 @@ import { getRequestPanelAuthClientScript } from './requestPanelAuthClientScript'
 import { getRequestPanelScriptsClientScript } from './requestPanelScriptsClientScript';
 import { getRequestPanelSettingsClientScript } from './requestPanelSettingsClientScript';
 import { getRequestPanelPathVariablesClientScript } from './requestPanelPathVariablesClientScript';
+import { getRequestPanelTabsClientScript } from './requestPanelTabsClientScript';
 
 export interface RequestPanelClientScriptInput {
   localizedStrings: string;
   dateLocale: string;
   displayLanguage: string;
-  requestPanelTheme: string;
+  requestTabLayout: string;
   sessionId?: string;
   profileName?: string;
   allowInsecureCertificates?: boolean;
 }
 
 export function getRequestPanelClientScript(input: RequestPanelClientScriptInput): string {
-  const { localizedStrings, dateLocale, displayLanguage, requestPanelTheme, sessionId, profileName, allowInsecureCertificates } = input;
+  const { localizedStrings, dateLocale, displayLanguage, requestTabLayout, sessionId, profileName, allowInsecureCertificates } = input;
   return /*js*/ `
 const rawVscode = acquireVsCodeApi();
 const WEBVIEW_SESSION_ID = ${JSON.stringify(sessionId || '')};
@@ -32,8 +33,7 @@ const vscode = TessraClientRuntime.createSessionVscodeBridge(rawVscode, WEBVIEW_
 let i18n = ${localizedStrings};
 let appDateLocale = ${JSON.stringify(dateLocale)};
 let currentDisplayLanguage = ${JSON.stringify(displayLanguage)};
-const REQUEST_PANEL_THEMES = ['default', 'minimal-cool', 'product', 'bold-color'];
-let currentRequestPanelTheme = ${JSON.stringify(requestPanelTheme)};
+let preferredRequestTabLayout = ${JSON.stringify(requestTabLayout)};
 
 
 let tabs = [];       // { id, name, method, url, headers, params, body, auth, response, error, loading }
@@ -996,6 +996,9 @@ const mainContent = document.getElementById('mainContent');
 const emptyPlaceholder = document.getElementById('emptyPlaceholder');
 
 window.addEventListener('resize', function() {
+  // 아래 높이 계산이 바뀐 폭 구간의 스타일로 재도록 배치부터 맞춘다.
+  syncRequestTabLayout();
+  revealActiveRequestTab(true);
   if (activeFormatMenuState && activeFormatMenuState.button && activeFormatMenuState.menu) {
     placeActionsMoreMenu(activeFormatMenuState.button, activeFormatMenuState.menu);
   }
@@ -1023,17 +1026,6 @@ window.addEventListener('resize', function() {
 function setTextContent(id, value) {
   var el = document.getElementById(id);
   if (el) el.textContent = value;
-}
-
-function normalizeRequestPanelTheme(theme) {
-  return REQUEST_PANEL_THEMES.indexOf(theme) >= 0 ? theme : 'default';
-}
-
-function applyRequestPanelTheme(theme) {
-  currentRequestPanelTheme = normalizeRequestPanelTheme(theme);
-  if (document.body) {
-    document.body.setAttribute('data-panel-theme', currentRequestPanelTheme);
-  }
 }
 
 function updateStaticLocalizedText() {
@@ -1076,9 +1068,6 @@ function applyLocalizationUpdate(msg) {
   if (typeof msg.displayLanguage === 'string' && msg.displayLanguage) {
     currentDisplayLanguage = msg.displayLanguage;
   }
-  if (typeof msg.requestPanelTheme === 'string' && msg.requestPanelTheme) {
-    applyRequestPanelTheme(msg.requestPanelTheme);
-  }
   if (typeof msg.allowInsecureCertificates === 'boolean') insecureCertificatesAllowed = msg.allowInsecureCertificates;
   tabs.forEach(function(tab) {
     if (tab.autoName || isKnownDefaultTabName(tab.name)) {
@@ -1087,6 +1076,7 @@ function applyLocalizationUpdate(msg) {
     }
   });
   updateStaticLocalizedText();
+  syncRequestTabLayout();
   refreshEnvironmentVariableLabels();
   defaultHeaderRows?.querySelectorAll('.kv-row').forEach(syncKvRowSensitivity);
   renderTabBar();
@@ -1983,18 +1973,28 @@ function applyBulkEditor(mc, target) {
   refreshDraftInsights(mc);
 }
 
+${getRequestPanelTabsClientScript()}
+
+/** 화면에 놓이는 순서. 고정 탭이 앞에 모인다. */
+function getTabsInDisplayOrder() {
+  return tabs.filter(t => t.pinned).concat(tabs.filter(t => !t.pinned));
+}
+
 function renderTabBar() {
-  
+  const previousState = captureRequestTabBarState();
   tabBar.querySelectorAll('.req-tab').forEach(el => el.remove());
 
-  
-  const sorted = tabs.filter(t => t.pinned).concat(tabs.filter(t => !t.pinned));
+  const sorted = getTabsInDisplayOrder();
+  const activeIndex = sorted.findIndex(t => t.id === activeTabId);
+  let lineMethod = '';
 
-  for (const tab of sorted) {
+  for (const [index, tab] of sorted.entries()) {
     syncRequestTypeFromUrl(tab);
     const tabMethod = isWebSocketTab(tab) ? 'WS' : tab.method;
+    if (index === activeIndex) lineMethod = tabMethod;
     const el = document.createElement('div');
-    el.className = 'req-tab' + (tab.id === activeTabId ? ' active' : '') + (tab.pinned ? ' pinned' : '') + ' tab-' + tabMethod;
+    el.className = 'req-tab' + (index === activeIndex ? ' active' : '') + (tab.pinned ? ' pinned' : '') + ' tab-' + tabMethod +
+      (index < activeIndex ? ' is-before-active' : '') + (index === activeIndex - 1 ? ' is-next-to-active' : '');
     el.setAttribute('role', 'tab');
     el.setAttribute('tabindex', tab.id === activeTabId ? '0' : '-1');
     el.setAttribute('aria-selected', tab.id === activeTabId ? 'true' : 'false');
@@ -2033,6 +2033,8 @@ function renderTabBar() {
     });
     tabBar.insertBefore(el, addTabBtn);
   }
+  syncRequestLineColor(lineMethod);
+  restoreRequestTabBarState(previousState);
 }
 
 function showTabContextMenu(x, y, tabId, trigger) {
@@ -2040,16 +2042,17 @@ function showTabContextMenu(x, y, tabId, trigger) {
   const tab = tabs.find(t => t.id === tabId);
   if (!tab) return;
 
-  const tabIdx = tabs.indexOf(tab);
+  const displayed = getTabsInDisplayOrder();
+  const tabIdx = displayed.indexOf(tab);
   const othersClosable = tabs.filter(t => t.id !== tabId && !t.pinned);
-  const rightClosable = tabs.filter((t, i) => i > tabIdx && !t.pinned);
+  const rightClosable = displayed.filter((t, i) => i > tabIdx && !t.pinned);
   const allClosable = tabs.filter(t => !t.pinned);
 
   const items = [
     { label: tr('webview.close'), action: 'close', disabled: !!tab.pinned },
     { label: tr('webview.closeOthers'), action: 'closeOthers', disabled: othersClosable.length === 0 },
     { label: tr('webview.closeAll'), action: 'closeAll', disabled: allClosable.length === 0 },
-    { label: tr('webview.closeRight'), action: 'closeRight', disabled: rightClosable.length === 0 },
+    { label: tr(getShownRequestTabLayout() === 'vertical' ? 'webview.closeBelow' : 'webview.closeRight'), action: 'closeRight', disabled: rightClosable.length === 0 },
     { sep: true },
     tab.pinned
       ? { label: tr('webview.unpinTab'), action: 'unpin' }
@@ -2499,6 +2502,7 @@ function renderContent() {
         { label: tr('webview.emptyActionGuide'), action: 'open-guide' }
       ]
     );
+    syncResponseTone();
     return;
   }
   
@@ -2638,6 +2642,7 @@ function renderContent() {
     '</div>';
 
   renderedContentKey = getContentKey(tab);
+  syncResponseTone();
   bindContentEvents();
 
   var previewFrame = mainContent.querySelector('.js-res-preview');
@@ -2714,6 +2719,7 @@ function renderRequestActivity() {
   var followLog = isWs && isScrolledToEnd(resArea);
   var previousScroll = resArea.scrollTop;
   resArea.innerHTML = renderResponseAreaHtml(tab);
+  syncResponseTone();
   resArea.classList.toggle('slide-in', !!(tab.response && tab.slideIn));
   resArea.scrollTop = followLog ? resArea.scrollHeight : (isWs ? previousScroll : 0);
   bindResponseArea(mc);
@@ -3506,6 +3512,11 @@ window.addEventListener('message', (event) => {
     return;
   }
 
+  if (msg.type === 'updateRequestTabLayout') {
+    if (msg.layout !== preferredRequestTabLayout) applyRequestTabLayout(msg.layout);
+    return;
+  }
+
   if (msg.type === 'flushTabState') {
     if (_persistTimer) clearTimeout(_persistTimer);
     _persistTimer = null;
@@ -3674,6 +3685,7 @@ window.addEventListener('message', (event) => {
       if (restoreIdx >= 0 && restoreIdx < tabs.length) {
         switchTab(tabs[restoreIdx].id);
       }
+      revealRestoredRequestTab();
     }
     webviewDraftRestored = false;
   }
@@ -4463,6 +4475,7 @@ function restoreInitialWebviewDraft(draft) {
   if (draft.activeIndex >= 0 && draft.activeIndex < tabs.length) {
     switchTab(tabs[draft.activeIndex].id);
   }
+  revealRestoredRequestTab();
   return tabs.length > 0;
 }
 
