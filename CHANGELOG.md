@@ -29,6 +29,7 @@
 
 - Keep the tab list position when selecting a request tab, and close tabs to the right in the order shown on screen.
 - Retry saves for up to half a second when Windows refuses to replace a file that another process is reading, and keep showing the response when its history entry cannot be saved.
+- Reapply a history change to the latest list when another window saved first, so both windows' entries are far less likely to be lost.
 - Resolve collection mutations against the selected owner. Refuse ambiguous imported IDs and vanished destinations before modifying another item.
 - Refuse environment rename or delete when its imported ID identifies multiple environments, and display collection/environment command storage errors.
 - Send one Runner export message per click, release WebSocket fragments during disconnect, and bound the wait for the peer to close.
