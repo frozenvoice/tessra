@@ -3091,7 +3091,9 @@ describe('RequestPanel Webview', () => {
     );
     const animation = createAnimationHarness();
     const harness = createLinkedFocusHarness();
+    const pageFocus: { activeElement: unknown; body: unknown } = { activeElement: null, body: {} };
     const linkedFocusContext: Record<string, unknown> = {
+      document: pageFocus,
       tabs: [{ id: 'tab_1', requestEditorTab: 'params' }],
       activeTabId: 'tab_1',
       normalizeRequestEditorTab: (value: string) => {
@@ -3146,6 +3148,12 @@ describe('RequestPanel Webview', () => {
       !harness.saveHistoryToggle.classList.contains('linked-focus-active'),
       'highlight should clear after the reveal timeout'
     );
+
+    switchRequestEditorTabAndRevealInContent(harness.mc, 'settings:save-history');
+    pageFocus.activeElement = { chosenBy: 'user' };
+    animation.flushFrame(); animation.flushFrame();
+    assert.ok(harness.saveHistoryToggle.classList.contains('linked-focus-active'));
+    assert.strictEqual(harness.saveHistoryInput.focusCalls.length, 1, 'focus the user moved meanwhile should stay');
   });
 
   it('renders a compact script help one-liner with Guide link and Quiet Instrument chrome', () => {

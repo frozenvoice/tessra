@@ -279,11 +279,11 @@ function revealEnvironmentEditor() {
       envEditor.scrollIntoView();
     }
   }
-  queueLinkedFocusReveal(function() {
+  queueLinkedFocusReveal(function(moveFocus) {
     if (!envEditor?.isConnected) return;
     envEditor.classList.add('linked-focus-active');
     var focusTarget = envVarRows?.querySelector('input[type="text"], input[type="password"]') || addEnvVarBtn || envEditor;
-    focusLinkedTarget(focusTarget);
+    moveFocus(focusTarget);
     editorLinkedFocusTimer = setTimeout(function() {
       envEditor.classList.remove('linked-focus-active');
       editorLinkedFocusTimer = null;

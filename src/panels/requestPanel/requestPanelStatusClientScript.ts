@@ -69,11 +69,11 @@ function setStatusStripExpanded(open, options) {
           target.scrollIntoView();
         }
       }
-      queueLinkedFocusReveal(function() {
+      queueLinkedFocusReveal(function(moveFocus) {
         if (!target?.isConnected) return;
         target.classList.add('linked-focus-active');
         var focusable = target.querySelector('button, [href], input, textarea, select, [tabindex]:not([tabindex="-1"])') || target;
-        focusLinkedTarget(focusable);
+        moveFocus(focusable);
         linkedFocusTimer = setTimeout(function() {
           target.classList.remove('linked-focus-active');
           linkedFocusTimer = null;
