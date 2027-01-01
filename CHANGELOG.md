@@ -1,11 +1,46 @@
 # Changelog
 
-## 1.3.0
+## 1.4.0
 
 ### New features
 
 - Redesign the request panel around the request method color and the response result color, for VS Code light, dark and high contrast themes.
 - Show open request tabs in a list on the left by default, with a layout button and `tessra.requestTabLayout` to show them on top.
+- Merge environment variable edits from two windows, and ask before overwriting a request or default headers that changed in the other window.
+
+### Removed
+
+- Remove the four request panel themes, the `tessra.requestPanelTheme` setting and its command. Saved values are ignored and settings files are left unchanged.
+
+### Improvements
+
+- Build OpenAPI example bodies and form fields from nested `$ref`, `allOf`, `oneOf` and `anyOf` schemas.
+- Preserve inherited authentication, request scripts and the original query in Postman imports, and report what cannot be represented.
+- Support `--json`, Bash `$'…'` strings and URLs without a scheme in cURL imports.
+- Judge Collection Runner requests that have tests by their test results.
+
+### Fixed
+
+- Confirm script trust in a panel dialog. Previously the confirmation could not open, so requests with untrusted scripts could not be sent.
+- Keep focus and typed text in place while responses, cancellations, WebSocket messages and environment saves arrive.
+- Keep disabled parameters, duplicate keys and the original encoding when the URL and Params are edited together. Send every header that shares a name, and send `GET`, `DELETE` and `OPTIONS` bodies.
+- Keep every digit of large integers in the JSON tree, formatting and compare.
+- Keep the tab list position when selecting a request tab, and close tabs to the right in the order shown on screen.
+- Retry saves for up to half a second when Windows refuses to replace a file that another process is reading, and keep showing the response when its history entry cannot be saved.
+- Lock history while a window updates it, so windows that save at the same time no longer drop each other's entries.
+- Keep keyboard focus in the response area when the final response replaces a finished stream, and stop the environment, default header and linked-setting reveals from taking focus back after you pick another field.
+
+### Security and data protection
+
+- Accept `tessra.allowInsecureCertificates` from user settings only, and show a warning in the request status strip while it is on. Move a workspace value to user settings if you rely on it.
+- Remove `class` and `data-*` attributes from responses in HTML Preview.
+
+Read the [English release notes](docs/release-notes-1.4.0.md) or [한국어 릴리스 노트](docs/release-notes-1.4.0.ko.md).
+
+## 1.3.0
+
+### New features
+
 - Import OpenAPI and Swagger documents from bounded-subset YAML as well as JSON, with duplicate-key line diagnostics.
 - Generate Python requests, Go net/http and PowerShell Invoke-RestMethod code.
 - Inspect per-assertion Collection Runner results and export JSON or Markdown reports.
@@ -13,10 +48,6 @@
 - Preview signature-checked PNG, JPEG, GIF and WebP responses.
 - Import cURL from the clipboard and parse PowerShell backtick line continuations.
 - Extend script assertions with response metrics, headers, status ranges, JSON, type, length and numeric checks, and add `pm.time.iso()`.
-
-### Removed
-
-- Remove the four request panel themes, the `tessra.requestPanelTheme` setting and its command. Saved values are ignored and settings files are left unchanged.
 
 ### Improvements
 
@@ -27,10 +58,6 @@
 
 ### Fixed
 
-- Keep the tab list position when selecting a request tab, and close tabs to the right in the order shown on screen.
-- Retry saves for up to half a second when Windows refuses to replace a file that another process is reading, and keep showing the response when its history entry cannot be saved.
-- Lock history while a window updates it, so windows that save at the same time no longer drop each other's entries.
-- Keep keyboard focus in the response area when the final response replaces a finished stream, and stop the environment, default header and linked-setting reveals from taking focus back after you pick another field.
 - Resolve collection mutations against the selected owner. Refuse ambiguous imported IDs and vanished destinations before modifying another item.
 - Refuse environment rename or delete when its imported ID identifies multiple environments, and display collection/environment command storage errors.
 - Send one Runner export message per click, release WebSocket fragments during disconnect, and bound the wait for the peer to close.

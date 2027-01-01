@@ -12,6 +12,7 @@ Tessra is built for developers who want a fast Thunder Client-style workflow ins
 
 ## Recent highlights
 
+- **1.4.0** redesigns the request panel for VS Code light, dark and high contrast themes, lists open requests in vertical tabs on the left, and keeps edits and history from two windows. Read the [1.4.0 release notes](docs/release-notes-1.4.0.md).
 - **1.3.0** adds OpenAPI YAML import, Python/Go/PowerShell code generation, Runner reports, profile management and raster-image Preview, with stronger cancellation and storage recovery. Read the [1.3.0 release notes](docs/release-notes-1.3.0.md).
 - Explicit **Protect** for environment/workspace variables keeps confirmed values in VS Code SecretStorage. **Set value**, temporary **Reveal**, and exact-variable deletion are available in the variable editor; see [secret variables](docs/secret-variables.md).
 - `text/event-stream` responses display events while receiving, with **Stop** and explicit completed/aborted/timeout/error states. The bounded Events/Raw view reports dropped, evicted, and truncated data; long streams still require an explicit timeout choice.

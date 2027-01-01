@@ -1,6 +1,6 @@
 # Tessra 프로젝트 메모
 
-1.3.0 사용자 변경은 [영문 릴리스 노트](docs/release-notes-1.3.0.md)와 [한국어 릴리스 노트](docs/release-notes-1.3.0.ko.md)를 따른다.
+1.4.0 사용자 변경은 [영문 릴리스 노트](docs/release-notes-1.4.0.md)와 [한국어 릴리스 노트](docs/release-notes-1.4.0.ko.md)를 따른다.
 
 ## 제품 정체성
 Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.

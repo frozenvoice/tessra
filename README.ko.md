@@ -14,6 +14,7 @@ Tessra는 계정, 동기화, 요금제 제약 없이 VS Code 안에서 빠르게
 
 ## 최근 주요 변경
 
+- **1.4.0**에서 요청 패널을 VS Code 라이트·다크·고대비 테마에 맞춰 새로 디자인하고, 열린 요청을 왼쪽 세로 탭으로 표시하며, 두 창에서 편집한 내용과 히스토리를 함께 보존합니다. [1.4.0 릴리스 노트](docs/release-notes-1.4.0.ko.md)를 참고하세요.
 - **1.3.0**에서 OpenAPI YAML 가져오기, Python·Go·PowerShell 코드 생성, Runner 보고서, 프로필 관리, 래스터 이미지 Preview를 추가하고 취소 처리와 저장 복구를 보강했습니다. [1.3.0 릴리스 노트](docs/release-notes-1.3.0.ko.md)를 참고하세요.
 - 환경/Workspace 변수에서 **비밀 보호**를 명시적으로 선택하면 확인된 값을 VS Code SecretStorage에 보관합니다. **값 설정**, 일시적인 **값 보기**, 정확한 변수의 삭제를 제공합니다. [비밀 변수와 복구](docs/secret-variables.md)를 참고하세요.
 - `text/event-stream` 응답은 수신 중 Events를 표시하고 종료 후 Raw를 제공합니다. Stop과 완료/중단/시간 초과/오류 상태를 구분합니다. 보관량 제한과 유실/잘림을 알리고 장기 스트림의 timeout 선택은 사용자가 명시적으로 합니다.
