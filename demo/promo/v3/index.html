@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tessra promo v3: Route line</title>
+<style>
+  :root{--sign:"Bahnschrift","DIN Alternate","Segoe UI",sans-serif;--mono:"Cascadia Mono","Consolas",monospace}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1920px;height:1080px;overflow:hidden;background:#10539c;color:#fff;font-family:var(--sign)}
+  #stage,.field{position:absolute;inset:0;width:1920px;height:1080px;overflow:hidden}
+  #title{position:absolute;left:96px;top:42px;width:1728px;height:92px;overflow:hidden}
+  #title div{position:absolute;left:0;top:10px;font-size:66px;font-weight:600;line-height:72px;letter-spacing:-.012em;white-space:nowrap;opacity:0}
+  /* 앱 화면. 위와 오른쪽 변이 URL 줄에 닿아 배경색이 앱 안으로 이어진다. */
+  #view{position:absolute;left:96px;top:150px;width:1728px;height:780px;overflow:hidden;background:#181818}
+  #cam{position:absolute;left:0;top:0;width:1600px;height:900px;transform-origin:0 0;will-change:transform}
+  #frame{position:absolute;inset:0;width:1600px;height:900px;display:block}
+  #pointer{position:absolute;left:0;top:0;width:22px;height:30px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.45))}
+  #ripple{position:absolute;left:0;top:0;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;border:3px solid #fff;opacity:0}
+  svg#map{position:absolute;inset:0;width:1920px;height:1080px;overflow:visible}
+  #map text{font-family:var(--sign);fill:#fff}
+  .big{position:absolute;font-weight:700;letter-spacing:-.03em;line-height:1;white-space:nowrap;opacity:0}
+  #mark{position:absolute;opacity:0}
+  #cmd{position:absolute;font-family:var(--mono);font-size:32px;white-space:nowrap;opacity:0}
+</style>
+<script src="../.capture/session-v3/clip.js"></script>
+</head>
+<body>
+<div id="stage">
+  <div class="field" id="under"></div>
+  <div class="field" id="over"></div>
+  <div id="title"></div>
+  <div id="view"><div id="cam">
+    <img id="frame" alt="">
+    <div id="ripple"></div>
+    <svg id="pointer" viewBox="0 0 22 30"><path d="M2 2v22l6-5.5 4 9 4-1.8-4-8.7h8.2Z" fill="#fff" stroke="#111" stroke-width="1.6" stroke-linejoin="round"/></svg>
+  </div></div>
+  <svg id="map" viewBox="0 0 1920 1080"></svg>
+  <div class="big" id="w0" style="left:150px;top:236px;font-size:250px">GET</div>
+  <div class="big" id="w1" style="right:150px;top:236px;font-size:250px">200</div>
+  <div class="big" id="n0" style="left:96px;top:170px;font-size:112px">No login.</div>
+  <div class="big" id="n1" style="left:96px;top:300px;font-size:112px">No cloud sync.</div>
+  <div class="big" id="n2" style="left:96px;top:430px;font-size:112px">No telemetry.</div>
+  <svg id="mark" viewBox="0 0 24 24" fill="none"><path d="M12 2.9 19.1 7v10L12 21.1 4.9 17V7L12 2.9Zm0 0v18.2M4.9 7l7.1 4.1L19.1 7M4.9 17l7.1-4.2 7.1 4.2M4.9 7l7.1 5.8L4.9 17M19.1 7 12 12.8l7.1 4.2" stroke="#fff" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <div class="big" id="name" style="font-size:220px">Tessra</div>
+  <div class="big" id="tag" style="font-size:46px;font-weight:400;letter-spacing:0">The local-first API client for VS Code</div>
+  <div id="cmd">ext install frozenvoice.tessra</div>
+</div>
+<script src="film.js"></script>
+</body>
+</html>

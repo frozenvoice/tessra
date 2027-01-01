@@ -18,6 +18,13 @@ export interface PromoHarness {
   dispose: () => Promise<void>;
 }
 
+export interface PromoOptions {
+  /** 컬렉션에 더할 요청. 세로 탭에 메서드별 색을 보여줄 때 쓴다. */
+  extraRequests?: Array<{ id: string; name: string; method: string; url: string; body?: string }>;
+  /** 녹화 해상도 배율. PROMO_DSF가 있으면 그 값을 쓴다. */
+  scale?: number;
+}
+
 const kv = (key: string, value: string) => ({ key, value, enabled: true });
 
 function request(id: string, name: string, method: string, url: string, extra?: Record<string, unknown>) {
@@ -40,7 +47,7 @@ function request(id: string, name: string, method: string, url: string, extra?: 
   };
 }
 
-function seed(userDataDir: string, localUrl: string, stagingUrl: string): void {
+function seed(userDataDir: string, localUrl: string, stagingUrl: string, extra: NonNullable<PromoOptions['extraRequests']>): void {
   const root = path.join(userDataDir, 'User', 'globalStorage', 'frozenvoice.tessra');
   fs.mkdirSync(root, { recursive: true });
   const environments = [
@@ -59,6 +66,11 @@ function seed(userDataDir: string, localUrl: string, stagingUrl: string): void {
           headers: [kv('Accept', 'application/json'), kv('Content-Type', 'application/json')],
         }),
         request('req-get', 'Get user', 'GET', '{{baseUrl}}/users/{{userId}}'),
+        ...extra.map((r) => request(r.id, r.name, r.method, r.url, r.body === undefined ? {} : {
+          bodyType: 'json',
+          body: r.body,
+          headers: [kv('Accept', 'application/json'), kv('Content-Type', 'application/json')],
+        })),
         request('req-delete', 'Remove user', 'DELETE', '{{baseUrl}}/users/7'),
       ],
     },
@@ -130,7 +142,7 @@ function installVsix(executablePath: string, vsix: string, userDataDir: string, 
   if (res.status !== 0) throw new Error('VSIX install failed');
 }
 
-export async function launchPromoHarness(): Promise<PromoHarness> {
+export async function launchPromoHarness(options: PromoOptions = {}): Promise<PromoHarness> {
   const runRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tessra-promo-'));
   const userDataDir = path.join(runRoot, 'user-data');
   const extensionsDir = path.join(runRoot, 'extensions');
@@ -139,7 +151,7 @@ export async function launchPromoHarness(): Promise<PromoHarness> {
 
   const local = await startDemoServer('local', 4010);
   const staging = await startDemoServer('staging', 4020);
-  seed(userDataDir, local.baseUrl, staging.baseUrl);
+  seed(userDataDir, local.baseUrl, staging.baseUrl, options.extraRequests ?? []);
 
   const executablePath = await downloadAndUnzipVSCode(VSCODE_E2E_VERSION);
   installVsix(executablePath, packageVsix(), userDataDir, extensionsDir);
@@ -158,7 +170,7 @@ export async function launchPromoHarness(): Promise<PromoHarness> {
       '--locale=en',
       '--new-window',
       `--window-size=${WINDOW.width},${WINDOW.height}`,
-      `--force-device-scale-factor=${process.env.PROMO_DSF ?? '1.5'}`,
+      `--force-device-scale-factor=${process.env.PROMO_DSF ?? options.scale ?? 1.5}`,
     ],
     env: { ...process.env, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' },
   });
