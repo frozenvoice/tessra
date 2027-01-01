@@ -135,7 +135,8 @@ describe('Phase 4-4 Codegen expansion (python, go, powershell)', () => {
       }
       const goFile = path.join(tmpDir, 'main.go');
       fs.writeFileSync(goFile, goCode, 'utf-8');
-      const { stdout: output } = await execFileAsync('go', ['run', goFile], { encoding: 'utf-8', timeout: 20000 });
+      // 빌드 캐시가 없는 컴퓨터는 표준 라이브러리부터 컴파일하므로 CI 러너에서도 20초를 넘긴다.
+      const { stdout: output } = await execFileAsync('go', ['run', goFile], { encoding: 'utf-8', timeout: 120000 });
       assert.ok(output.includes('200'));
       assert.ok(output.includes('go-ok'));
 
@@ -153,7 +154,7 @@ describe('Phase 4-4 Codegen expansion (python, go, powershell)', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  }).timeout(25000);
+  }).timeout(150000);
 
   it('generates and executes PowerShell requests against a real local HTTP server without variable expansion injection', async function () {
     const received: Array<{ headers: http.IncomingHttpHeaders; body: string }> = [];

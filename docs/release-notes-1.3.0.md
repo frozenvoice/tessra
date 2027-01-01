@@ -42,7 +42,8 @@
 - Importing the same collection twice creates copies that can be edited separately. For collections whose IDs were already duplicated, delete removes only the item selected in the tree.
 - Saving a request that changed in another window using the same profile asks before overwriting, and the other window's open tabs are kept. Older collection or environment data cannot replace a newer file.
 - Editing the same variables in two windows keeps the changes from both. If both windows change the same variable, the saved version stays and a message names the variable. Saving default headers that changed in another window asks before overwriting.
-- On Windows, history, collections and environments are saved even while antivirus software or another window is reading the file. If the file stays blocked, a message says so. A response stays on screen even when it cannot be saved to history. If another window saved history first, your change is applied to its latest list.
+- On Windows, history, collections and environments are saved even while antivirus software or another window is reading the file. If the file stays blocked, a message says so. A response stays on screen even when it cannot be saved to history. Windows that save history at the same time take turns, so no entry is silently dropped.
+- Keyboard focus stays where you put it when a stream finishes or when the environment and default header editors open.
 - Importing `.env` files keeps changes and secret protection saved while the confirmation is open.
 - Renaming the active profile keeps open drafts in the renamed profile. Other windows that use the profile switch to the new name instead of creating an empty profile under the old one.
 - The history limit counts only entries that are not pinned, and the `pinned:no` filter shows entries that were never pinned.

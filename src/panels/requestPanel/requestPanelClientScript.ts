@@ -1894,14 +1894,18 @@ function focusLinkedTarget(target) {
   }
 }
 
+// 화면이 자리 잡은 뒤 초점을 옮긴다. 기다리는 동안 사용자가 다른 칸을 골랐으면 그 초점을 빼앗지 않는다.
 function queueLinkedFocusReveal(callback) {
+  var focusedWhenQueued = document.activeElement;
   if (linkedFocusFrame && typeof cancelAnimationFrame === 'function') {
     cancelAnimationFrame(linkedFocusFrame);
   }
   linkedFocusFrame = requestAnimationFrame(function() {
     linkedFocusFrame = requestAnimationFrame(function() {
       linkedFocusFrame = null;
-      callback();
+      var focused = document.activeElement;
+      var canMoveFocus = !focused || focused === document.body || focused === focusedWhenQueued;
+      callback(canMoveFocus ? focusLinkedTarget : function() {});
     });
   });
 }
@@ -1918,10 +1922,10 @@ function revealLinkedTargetInContent(mc, targetKey) {
       container.scrollIntoView();
     }
   }
-  queueLinkedFocusReveal(function() {
+  queueLinkedFocusReveal(function(moveFocus) {
     if (!container?.isConnected || !target?.isConnected) return;
     container.classList.add('linked-focus-active');
-    focusLinkedTarget(target);
+    moveFocus(target);
     linkedFocusTimer = setTimeout(function() {
       container.classList.remove('linked-focus-active');
       linkedFocusTimer = null;
@@ -2718,11 +2722,15 @@ function renderRequestActivity() {
   var isWs = isWebSocketTab(tab);
   var followLog = isWs && isScrolledToEnd(resArea);
   var previousScroll = resArea.scrollTop;
+  var focusedControl = getUniqueControlSelector(resArea, document.activeElement);
   resArea.innerHTML = renderResponseAreaHtml(tab);
   syncResponseTone();
   resArea.classList.toggle('slide-in', !!(tab.response && tab.slideIn));
   resArea.scrollTop = followLog ? resArea.scrollHeight : (isWs ? previousScroll : 0);
   bindResponseArea(mc);
+  if (focusedControl && resArea.querySelectorAll(focusedControl).length === 1) {
+    resArea.querySelector(focusedControl).focus({ preventScroll: true });
+  }
   var previewFrame = mc.querySelector('.js-res-preview');
   if (previewFrame) syncPreviewFrame(previewFrame, tab);
   syncResponseSearch(mc);
@@ -2738,6 +2746,14 @@ function renderRequestActivity() {
   } else {
     applyAdaptiveRequestAreaHeight(reqArea, splitEl, dividerEl, progress, tab);
   }
+}
+
+/** 영역을 다시 그린 뒤 같은 버튼·탭을 찾을 선택자. 영역 안에서 하나로 정해지지 않으면 null이다. */
+function getUniqueControlSelector(area, element) {
+  if (!element || element === area || !area.contains(element)) return null;
+  var hook = Array.from(element.classList).find(function(name) { return name.indexOf('js-') === 0; });
+  var selector = element.id ? '#' + CSS.escape(element.id) : hook ? '.' + CSS.escape(hook) : null;
+  return selector && area.querySelectorAll(selector).length === 1 ? selector : null;
 }
 
 function isScrolledToEnd(element) {

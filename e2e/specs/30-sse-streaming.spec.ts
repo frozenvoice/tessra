@@ -63,7 +63,22 @@ test.describe('E2E #30 SSE incremental responses', () => {
       const frame = await openNewRequestPanel(tessra.page);
       await fillUrl(frame, fixture.baseUrl + '/finite');
       await frame.getByTestId('request-method').selectOption('POST');
+      // 완료 표시 직후에 둔 초점은, 잠시 뒤 확정된 응답으로 영역을 다시 그려도 남아야 한다.
+      const focusedAfterFinalRender = frame.locator('body').evaluate(() => new Promise<string | undefined>((resolve) => {
+        const waitForCompleted = setInterval(() => {
+          const raw = document.querySelector<HTMLElement>('[data-testid="sse-response"][data-state="completed"] .js-sse-raw');
+          if (!raw) { return; }
+          clearInterval(waitForCompleted);
+          raw.focus();
+          const waitForReplacement = setInterval(() => {
+            if (raw.isConnected) { return; }
+            clearInterval(waitForReplacement);
+            resolve(document.activeElement?.id);
+          }, 10);
+        }, 5);
+      }));
       await clickSend(frame);
+      expect(await focusedAfterFinalRender).toBe('sseRawTab');
       await expect(frame.getByTestId('sse-state')).toContainText(/completed/i);
       await expect(frame.getByTestId('sse-event')).toHaveCount(1);
       await expect(frame.getByTestId('sse-event-data')).toHaveText('한글 😀\nsecond line');

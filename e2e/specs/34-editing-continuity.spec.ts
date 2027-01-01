@@ -64,8 +64,17 @@ test.describe('E2E #34 Script trust and editing continuity', () => {
     const wsServer = await startWebSocketEchoServer();
     try {
       const frame = await openNewRequestPanel(tessra.page);
+      // 편집기를 열자마자 고른 칸의 초점을, 뒤늦은 첫 칸 초점 이동이 빼앗지 않아야 한다.
+      await expect(frame.locator('[data-testid="status-environment"]')).toContainText('vars');
+      const keptFocus = await frame.locator('body').evaluate(async () => {
+        document.querySelector<HTMLElement>('[data-testid="status-environment"]')!.click();
+        const chosen = document.querySelectorAll<HTMLElement>('[data-testid="environment-var-rows"] .js-env-key')[2];
+        chosen.focus();
+        for (let frames = 0; frames < 5; frames++) { await new Promise((resolve) => requestAnimationFrame(resolve)); }
+        return document.activeElement === chosen;
+      });
+      expect(keptFocus).toBe(true);
       // 키를 고치고 Tab으로 넘어가면 자동 저장 결과가 돌아와도 값 입력이 이어져야 한다.
-      await frame.locator('[data-testid="status-environment"]').click();
       const envRow = frame.locator('[data-testid="environment-var-rows"] .env-variable-row').nth(2);
       const envValue = envRow.locator('.js-env-value');
       await envRow.locator('.js-env-key').fill('envNameRenamed');

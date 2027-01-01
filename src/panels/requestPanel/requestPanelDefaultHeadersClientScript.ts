@@ -31,11 +31,11 @@ function revealDefaultHeadersEditor() {
       defaultHeadersEditor.scrollIntoView();
     }
   }
-  queueLinkedFocusReveal(function() {
+  queueLinkedFocusReveal(function(moveFocus) {
     if (!defaultHeadersEditor?.isConnected) return;
     defaultHeadersEditor.classList.add('linked-focus-active');
     var focusTarget = defaultHeaderRows?.querySelector('input[type="text"], input[type="password"]') || document.getElementById('addDefaultHeaderBtn') || defaultHeadersEditor;
-    focusLinkedTarget(focusTarget);
+    moveFocus(focusTarget);
     editorLinkedFocusTimer = setTimeout(function() {
       defaultHeadersEditor.classList.remove('linked-focus-active');
       editorLinkedFocusTimer = null;
