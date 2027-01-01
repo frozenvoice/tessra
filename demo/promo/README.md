@@ -50,7 +50,7 @@ Claims are limited to what `PRODUCT.md` confirms. `demo/**` is excluded by `.vsc
 
 The Marketplace keeps `<video>` with an absolute https `src`, but its sanitizer strips `muted`, `playsinline`, and `controls` (only `src`, `poster`, `autoplay`, `loop`, and `width` survive). Chrome and Edge only autoplay muted media, and a video without an audio track still needs `muted`, so a README video can never autoplay there. Relative paths are not rewritten either (microsoft/vsmarketplace#494), and GitHub `user-attachments` URLs only play for signed-in GitHub users.
 
-So the README uses two pieces, both hosted in `frozenvoice/frozenvoice-assets` under `tessra/video/` and served through jsDelivr for correct content types. Since 2026-10-11 they hold the request-log cut (`tessra-promo-v2.html`, below), the same video as the dtype.one page:
+So the README uses two pieces, both hosted in `frozenvoice/frozenvoice-assets` under `tessra/video/` and served through jsDelivr for correct content types. Since 2027-01-02 they hold the route line cut (`v3/`, below), the same video as the dtype.one page:
 
 - `tessra-demo.webp`: an animated WebP at the top, encoded from the MP4 by `encode-webp.py`. Images animate without a click everywhere, including VS Code's extension page and GitHub. It links to the MP4.
 - `tessra-demo.mp4` with `tessra-demo-poster.jpg`: the full video with sound, as a `<video controls>` in the Screenshots section.
@@ -58,7 +58,7 @@ So the README uses two pieces, both hosted in `frozenvoice/frozenvoice-assets` u
 Rebuild the WebP after a new render:
 
 ```bash
-python3 demo/promo/encode-webp.py demo/promo/.capture/v2/tessra-promo-v2.mp4 tessra-demo.webp
+python3 demo/promo/encode-webp.py demo/promo/.capture/v3/tessra-promo-v3.mp4 tessra-demo.webp
 ```
 
 Do not use ffmpeg's `libwebp_anim` for this. It writes one keyframe and then only lossy sub-frame deltas, so errors build up across the loop: earlier text ghosts behind later panels and the dark gradients turn into blocks. `encode-webp.py` uses Pillow's WebPAnimEncoder and forces a keyframe every 10–20 frames (`--kmin` / `--kmax`). Its defaults are 1280px, 20fps and quality 82. It needs `ffmpeg`, plus Pillow with WebP support and numpy (`pip install pillow numpy`). Encoding takes several minutes. The Marketplace renders the README text packaged in the VSIX, so text changes wait for the next publish; the media load from the absolute jsDelivr `@main` URLs, so a new WebP, MP4 or poster shows there as soon as the CDN serves it.
@@ -72,3 +72,32 @@ node demo/promo/render-v2.cjs --html tessra-promo-v2.html --soundtrack ./soundtr
 ```
 
 It is published twice in `frozenvoice/frozenvoice-assets`: `tessra/site-v2/` for the dtype.one page, and `tessra/video/` (MP4, animated WebP and poster) for the README. After uploading to `tessra/video/`, purge jsDelivr's `@main` cache for the three files (`https://purge.jsdelivr.net/gh/frozenvoice/frozenvoice-assets@main/tessra/video/<file>`). The Marketplace page loads the same URLs, so it shows the new media without a new VSIX (checked 2026-10-11: it served the new WebP and poster). `tessra-promo.mp4` here remains the first cut.
+
+## Route line cut (v3)
+
+`v3/` is a 30-second film of Tessra 1.4.0: 2560×1440, 60 fps, H.264 High + AAC stereo, −14 LUFS. A request leaves in its method color and lands in its result color, so the whole background takes the color the app shows at that moment. The view is fixed to the top right corner of the request panel, where the URL row continues into the background. The line at the bottom is the progress.
+
+| Time | Scene | Shown |
+| --- | --- | --- |
+| 0:00 | Opening | GET leaves, 200 arrives |
+| 0:03 | Send | Variable autocomplete, 200 OK |
+| 0:08.5 | Tabs | POST, PUT, PATCH and DELETE tabs, then the layout button |
+| 0:13 | Environments | local to staging, the same request again |
+| 0:17 | Collections | Six requests, one 503, Rerun Failed |
+| 0:22 | Streams | Ten server-sent events |
+| 0:26 | Close | No login, cloud sync or telemetry; the install command |
+
+`v3/film.js` holds every time, word and color. `v3/record.capture.ts` records the installed extension at 3200×1800 with the harness in `capture/`, `v3/soundtrack.cjs` synthesizes the sound, and `v3/render.cjs` draws the frames in headless Edge or Chrome and encodes them with NVENC. Check the printed renderer name: it must be the NVIDIA GPU. `--gpu` selects the NVENC device.
+
+```bash
+npm run package -- -o demo/promo/.capture/tessra-1.4.0.vsix
+PROMO_VSIX=demo/promo/.capture/tessra-1.4.0.vsix npx playwright test -c demo/promo/v3/playwright.config.ts record
+node demo/promo/v3/render.cjs --sheet 1     # contact sheet
+node demo/promo/v3/render.cjs               # .capture/v3/tessra-promo-v3.mp4 and the poster
+```
+
+On Windows, run the capture through `scripts/run-in-background-desktop.ps1` so its window does not take focus. Everything inside the app view is the running extension. Typing and waiting are sped up, and steps between scenes are cut. The background, captions, line, pointer and sound are added.
+
+`v3/stills.capture.ts` takes the four README screenshots from the same VSIX and demo data. It writes 2720×1530 PNGs to `.capture/stills/`; run it with `PROMO_VSIX` set as above and `stills` instead of `record`.
+
+Published in `frozenvoice/frozenvoice-assets`: `tessra/site-v3/` is pinned by commit on dtype.one, `tessra/video/` and `tessra/images/` are what the README and the Marketplace page load. Replace those two only after the version they show is live, then purge jsDelivr for the three video files.
