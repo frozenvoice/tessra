@@ -17,6 +17,7 @@ import {
   TabState,
   StoredTabState,
 } from '../models/types';
+import { classifyFileLockError, tryFileLock } from './fileLock';
 import { LocalizationService } from './LocalizationService';
 
 export interface WorkspaceBackupData {
@@ -142,10 +143,14 @@ export class StorageService {
   private readonly corruptJsonWarnings = new Set<string>();
   private static readonly TRANSIENT_RENAME_ERRORS = new Set(['EPERM', 'EACCES', 'EBUSY']);
   private static readonly RENAME_RETRY_DELAYS_MS = [5, 10, 20, 40, 80, 100, 100, 100];
-  private static readonly BLOCKED_RENAME_COOLDOWN_MS = 30_000;
+  private static readonly BLOCKED_PATH_COOLDOWN_MS = 30_000;
   private static readonly HISTORY_UPDATE_ATTEMPTS = 10;
+  // 잠금을 쥔 창의 저장이 rename 재시도를 모두 쓰는 시간보다 길어야 한다.
+  private static readonly HISTORY_LOCK_WAIT_MS = 2_000;
+  private static readonly HISTORY_LOCK_SHORT_WAIT_MS = 100;
+  private static readonly HISTORY_LOCK_FILE = '.history.json.lock';
   // 끝까지 막힌 대상과 다시 기다려도 되는 시각. 읽기 전용 파일 때문에 저장마다 멈추지 않게 한다.
-  private readonly blockedRenames = new Map<string, number>();
+  private readonly blockedPaths = new Map<string, number>();
   private readonly historySnapshots = new Map<string, { fingerprint: string; snapshot: HistorySnapshot }>();
   // 호출자에게 준 복사본이 어느 파일 내용에서 왔는지 기억해, 오래된 복사본의 저장만 거부한다.
   private readonly sourceRevisions = new WeakMap<object, { filePath: string; revision: string }>();
@@ -568,6 +573,11 @@ export class StorageService {
   }
 
   private writeJson(filePath: string, data: unknown, source: unknown = data, expected?: string): void {
+    this.prepareDirectory(filePath);
+    this.writeJsonFile(filePath, data, source, expected);
+  }
+
+  private prepareDirectory(filePath: string): void {
     const dirPath = path.dirname(filePath);
     this.ensureDir(dirPath);
     if (path.basename(filePath) !== StorageService.PROFILE_META_FILE && dirPath !== this.rootStoragePath) {
@@ -576,8 +586,6 @@ export class StorageService {
         this.ensureProfileMeta(dirPath, profileName);
       }
     }
-
-    this.writeJsonFile(filePath, data, source, expected);
   }
 
   private writeJsonFile(filePath: string, data: unknown, source: unknown = data, expected?: string): void {
@@ -653,16 +661,16 @@ export class StorageService {
       if ((attempt > 0 || expected !== undefined) && identify() !== target) { throw new StorageFileChangedError(to); }
       try {
         fs.renameSync(from, to);
-        this.blockedRenames.delete(to);
+        this.blockedPaths.delete(to);
         return;
       } catch (error: unknown) {
         const code = (error as NodeJS.ErrnoException | null)?.code ?? '';
         if (process.platform !== 'win32' || !StorageService.TRANSIENT_RENAME_ERRORS.has(code)) { throw error; }
         if (attempt >= StorageService.RENAME_RETRY_DELAYS_MS.length) {
-          this.blockedRenames.set(to, Date.now() + StorageService.BLOCKED_RENAME_COOLDOWN_MS);
+          this.blockedPaths.set(to, Date.now() + StorageService.BLOCKED_PATH_COOLDOWN_MS);
           throw error;
         }
-        if (Date.now() < (this.blockedRenames.get(to) ?? 0)) { throw error; }
+        if (Date.now() < (this.blockedPaths.get(to) ?? 0)) { throw error; }
         this.pause(StorageService.RENAME_RETRY_DELAYS_MS[attempt]);
       }
     }
@@ -1211,10 +1219,50 @@ export class StorageService {
   }
 
   /**
-   * 최신 히스토리의 복사본에 변경을 적용해 저장한다. 저장 전에 다른 창이 파일을 바꿨으면 다시 읽어 적용하므로
-   * change는 여러 번 불릴 수 있다. null을 돌려주면 저장하지 않는다.
+   * 최신 히스토리의 복사본에 변경을 적용해 저장한다. 읽기부터 교체까지 잠가 다른 창의 저장이 끼어들지 못하게 한다.
+   * 잠금을 모르는 이전 버전이나 외부 프로그램이 파일을 바꿨으면 다시 읽어 적용하므로 change는 여러 번 불릴 수 있다.
+   * null을 돌려주면 저장하지 않는다.
    */
   updateHistory(change: (history: HistoryEntry[]) => HistoryEntry[] | null): void {
+    const release = this.lockHistory(this.resolveFilePath('history.json'));
+    try { this.updateLockedHistory(change); }
+    finally { release(); }
+  }
+
+  /**
+   * 잠금을 얻지 못하면 잠금 없이 저장하지 않고 실패를 알린다. 끝까지 기다려도 풀리지 않은 잠금은
+   * 한동안 짧게만 기다린다. 그동안에도 다른 창의 정상적인 저장과 겹친 정도는 넘긴다.
+   */
+  private lockHistory(filePath: string): () => void {
+    this.prepareDirectory(filePath);
+    const lockPath = path.join(path.dirname(filePath), StorageService.HISTORY_LOCK_FILE);
+    const startedAt = Date.now();
+    const blockedBefore = startedAt < (this.blockedPaths.get(lockPath) ?? 0);
+    let lastHeldAt = startedAt;
+    for (;;) {
+      try {
+        const release = tryFileLock(lockPath);
+        this.blockedPaths.delete(lockPath);
+        return release;
+      } catch (error: unknown) {
+        const reason = classifyFileLockError(error);
+        const now = Date.now();
+        if (reason === 'held') { lastHeldAt = now; }
+        const waited = reason === 'held' ? now - startedAt : now - lastHeldAt;
+        const limit = reason === 'held' && !blockedBefore
+          ? StorageService.HISTORY_LOCK_WAIT_MS : StorageService.HISTORY_LOCK_SHORT_WAIT_MS;
+        if (reason === 'failed' || waited >= limit) {
+          if (reason === 'held' && !blockedBefore) {
+            this.blockedPaths.set(lockPath, now + StorageService.BLOCKED_PATH_COOLDOWN_MS);
+          }
+          throw error;
+        }
+        this.pause(1 + Math.random() * 9);
+      }
+    }
+  }
+
+  private updateLockedHistory(change: (history: HistoryEntry[]) => HistoryEntry[] | null): void {
     for (let attempt = 1; ; attempt++) {
       const current = this.getHistorySnapshot();
       const history = change(this.copyHistoryValue(current.entries) as HistoryEntry[]);
@@ -2017,6 +2065,9 @@ export class StorageService {
     this.ensureDir(profilesRoot);
     if (path.resolve(oldPath) !== newPath) {
       this.renameWithRetry(oldPath, newPath);
+      // 다른 창이 저장하던 중이면 잠금 파일도 함께 옮겨지지만 그 창은 옛 경로만 지운다. 새 이름은 아직 아무도 쓰지 않는다.
+      // Windows에서는 잠금을 쥔 동안 폴더를 옮길 수 없어 남지 않는다.
+      fs.rmSync(path.join(newPath, StorageService.HISTORY_LOCK_FILE), { force: true });
     }
 
     const nextMeta = {

@@ -186,7 +186,7 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 - 요청 탭 배치는 `src/webview/client/requestTabLayout.ts`(순수 판정)·`requestPanelTabsClientScript.ts`(DOM)·`requestTabLayoutSetting.ts`(설정)로 나뉜다
 - HTTP 요청 실행은 `src/services/HttpService.ts`
 - WebSocket 프레임/handshake 처리는 Node.js 내장 `net` / `tls` 기반 `src/services/WebSocketService.ts`에서 담당한다
-- storage는 `src/services/StorageService.ts`. History는 파일 경로별 immutable snapshot과 count를 재사용하며 매 조회에서 metadata로 외부 변경·삭제·복원을 확인한다. 수정용 `getHistory()`는 중첩 복사본을 반환한다. 저장은 요청 완료 시 동기식 임시 파일+rename을 유지하며, Windows에서 다른 프로세스가 읽는 동안 거절된 rename은 대상이 바뀌지 않았을 때만 합계 0.5초 안에서 다시 시도한다. 끝까지 막힌 대상은 30초 동안 기다리지 않는다. 읽은 목록을 고쳐 저장하는 변경은 `updateHistory()`로 하며, 그 사이 다른 창이 저장했으면 다시 읽어 적용한다. 기록 저장에 실패해도 받은 응답은 표시한다. 성공 후 캐시를 무효화한다. 다음 조회에서 실제 파일을 읽고 검증한 snapshot을 생성하며, 저장했던 메모리 내용에 외부 교체 파일의 metadata를 연결하지 않는다.
+- storage는 `src/services/StorageService.ts`. History는 파일 경로별 immutable snapshot과 count를 재사용하며 매 조회에서 metadata로 외부 변경·삭제·복원을 확인한다. 수정용 `getHistory()`는 중첩 복사본을 반환한다. 저장은 요청 완료 시 동기식 임시 파일+rename을 유지하며, Windows에서 다른 프로세스가 읽는 동안 거절된 rename은 대상이 바뀌지 않았을 때만 합계 0.5초 안에서 다시 시도한다. 끝까지 막힌 대상은 30초 동안 기다리지 않는다. 히스토리 변경은 `updateHistory()`로 하며 읽기부터 교체까지 `src/services/fileLock.ts`의 프로세스 간 잠금을 쥔다(Windows는 OS 배타 핸들, 그 외는 10초 수명의 잠금 파일). 잠금을 최대 2초 기다려도 얻지 못하면 잠금 없이 저장하지 않고 알린다. 잠금을 모르는 프로그램이 파일을 바꿨으면 다시 읽어 적용한다. 기록 저장에 실패해도 받은 응답은 표시한다. 성공 후 캐시를 무효화한다. 다음 조회에서 실제 파일을 읽고 검증한 snapshot을 생성하며, 저장했던 메모리 내용에 외부 교체 파일의 metadata를 연결하지 않는다.
 - scripts는 `src/services/ScriptRunner.ts`
 - import/export는 `src/services/ImportExportService.ts`
 - compare는 `src/services/ResponseCompareService.ts`
