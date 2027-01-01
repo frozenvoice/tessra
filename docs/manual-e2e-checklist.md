@@ -70,6 +70,19 @@ Use the local fixture server in an isolated VS Code host; do not use paid stream
 - With retry enabled, serve a stream that starts with HTTP 500 or POST and then fails. Confirm a single request and no automatic resend after stream start.
 - Repeat ordinary HTTP charset/binary, History cache, TLS and redirect credential regressions. Proxy behavior is only checked when reproducible with a local fixture and isolated host.
 
+## 1.4.0 Smoke
+
+Use the packaged 1.4.0 VSIX, isolated profiles, local fixtures and synthetic secrets.
+
+- Upgrade a profile created with the published 1.3.0 VSIX that has a saved `tessra.requestPanelTheme` value. Confirm the new design opens with vertical tabs, and that collections, history, drafts and the settings file are unchanged.
+- Switch the tab layout with the button while typing in the Body editor. Confirm the text, focus and undo remain, and that panels narrower than 680 px show tabs on top.
+- Check the request panel in VS Code light, dark and high contrast themes.
+- Send requests at the same time from two windows that use the same profile. Confirm both windows' entries remain in History.
+- Type with an IME (Korean or Japanese) in the Body editor while a response arrives. Confirm the composition is not interrupted.
+- Open the same profile in two VS Code windows. Save a request in one, then save the older copy in the other. Confirm the overwrite question, and that both windows' tabs appear after the panel is reopened. Change different variables of one environment in each window and confirm both changes remain. Save default headers in one window, then in the other, and confirm the overwrite question. Rename a custom profile in one window, focus the other, and confirm it switches to the new name.
+- Set `tessra.allowInsecureCertificates` in workspace settings and confirm it has no effect. Set it in user settings and confirm the `TLS insecure` status.
+- Import a Postman collection with inherited authentication, an unsupported authentication type and a collection script. Confirm the request authentication and both warnings.
+
 ## 1.3.0 Smoke
 
 Use the packaged 1.3.0 VSIX, isolated profiles, local fixtures and synthetic secrets. Keep the earlier smoke sections for the features they cover.
@@ -82,10 +95,6 @@ Use the packaged 1.3.0 VSIX, isolated profiles, local fixtures and synthetic sec
 - Rename an inactive custom profile, switch to it, then switch away before deleting it. Confirm `default` and the active profile are protected.
 - Stop during binary/multipart Body preparation and switch profiles during a delayed response. Confirm the fixture receives no request from canceled preparation and the new profile receives no late result.
 - Exercise interrupted backup recovery using the process-termination checks in [Testing](testing.md#workspace-backup-recovery). Preserve the recovery source when reviewing any manual recovery instructions.
-- Type with an IME (Korean or Japanese) in the Body editor while a response arrives. Confirm the composition is not interrupted.
-- Open the same profile in two VS Code windows. Save a request in one, then save the older copy in the other. Confirm the overwrite question, and that both windows' tabs appear after the panel is reopened. Change different variables of one environment in each window and confirm both changes remain. Save default headers in one window, then in the other, and confirm the overwrite question. Rename a custom profile in one window, focus the other, and confirm it switches to the new name.
-- Set `tessra.allowInsecureCertificates` in workspace settings and confirm it has no effect. Set it in user settings and confirm the `TLS insecure` status.
-- Import a Postman collection with inherited authentication, an unsupported authentication type and a collection script. Confirm the request authentication and both warnings.
 
 ## 1.2.8 Smoke (~8 min)
 
