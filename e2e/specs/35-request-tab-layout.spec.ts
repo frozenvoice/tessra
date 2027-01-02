@@ -113,6 +113,22 @@ test.describe('E2E #35 Request panel design and tab layout', () => {
     expect(icon.hasSvg || /url\(/.test(icon.mask)).toBe(true);
     expect(refused).toEqual([]);
 
+    // 탭을 모두 닫아 안내 화면이 나와도 서랍은 그 위에 남고, Tab도 같은 순서로 간다.
+    await environment.click();
+    await expect(frame.locator('#envEditor input[type="text"]').first()).toBeFocused();
+    await frame.locator('.req-tab.active .close-tab').click();
+    await frame.locator('.dirty-btn-discard').click();
+    await expect(frame.locator('.req-tab')).toHaveCount(0);
+    const drawer = (await frame.locator('#envEditor').boundingBox())!;
+    const empty = (await frame.locator('#mainContent > .empty-state').boundingBox())!;
+    expect(drawer.y + drawer.height).toBeLessThanOrEqual(empty.y + 1);
+    await shot(tessra, 'empty-with-drawer');
+    await frame.locator('.empty-state-action').first().focus();
+    await tessra.page.keyboard.press('Shift+Tab');
+    expect(await frame.locator('#envEditor').evaluate((element) => element.contains(document.activeElement))).toBe(true);
+    await tessra.page.keyboard.press('Tab');
+    await expect(frame.locator('.empty-state-action').first()).toBeFocused();
+
     // 남은 값은 팀이 공유하는 설정일 수 있으므로 건드리지 않는다.
     expect(JSON.parse(fs.readFileSync(settingsFile, 'utf8'))['tessra.requestPanelTheme']).toBe('bold-color');
   });

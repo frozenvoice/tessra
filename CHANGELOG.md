@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Generate Java code for file and binary uploads that compiles on Java 8. `PATCH` and `GET` with a body still need Java 11 or later.
+- Show the environment and default header editors above the start screen when no request tab is open.
+- On macOS and Linux, keep another window's history lock when the system clock moves back during a save.
+
 ## 1.4.1
 
 ### Fixed

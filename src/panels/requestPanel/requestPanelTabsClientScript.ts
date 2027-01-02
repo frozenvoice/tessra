@@ -141,7 +141,7 @@ document.addEventListener('keydown', function(e) {
     if (el.closest('.tab-bar')) return 0;
     if (el.closest('.env-editor')) return 2;
     if (!mainContent.contains(el)) return 4;
-    return el.closest('.split,#emptyPlaceholder') ? 3 : 1;
+    return el.closest('.split,#emptyPlaceholder,#mainContent>.empty-state') ? 3 : 1;
   };
   var markup = Array.from(document.querySelectorAll('button,input,select,textarea,a[href],[tabindex]')).filter(function(el) {
     return el.tabIndex >= 0 && !el.disabled && el.getClientRects().length > 0;

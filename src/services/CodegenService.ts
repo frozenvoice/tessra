@@ -183,7 +183,7 @@ export class CodegenService {
       `import java.net.HttpURLConnection;`,
       `import java.net.URL;`,
       prepared.bodyType === 'binary' || prepared.bodyType === 'formdata' ? `import java.nio.file.Files;` : ``,
-      prepared.bodyType === 'binary' || prepared.bodyType === 'formdata' ? `import java.nio.file.Path;` : ``,
+      prepared.bodyType === 'binary' || prepared.bodyType === 'formdata' ? `import java.nio.file.Paths;` : ``,
       `import java.nio.charset.StandardCharsets;`,
       ``,
       `public class TessraClientExample {`,
@@ -232,7 +232,7 @@ export class CodegenService {
       );
       publisher = 'HttpRequest.BodyPublishers.ofByteArray(os.toByteArray())';
     } else if (prepared.bodyType === 'binary') {
-      publisher = `HttpRequest.BodyPublishers.ofFile(Path.of(${JSON.stringify(prepared.binaryFilePath)}))`;
+      publisher = `HttpRequest.BodyPublishers.ofFile(Paths.get(${JSON.stringify(prepared.binaryFilePath)}))`;
     } else if (prepared.bodyType !== 'none') {
       publisher = `HttpRequest.BodyPublishers.ofString(${JSON.stringify(prepared.body)}, StandardCharsets.UTF_8)`;
     }
@@ -245,7 +245,7 @@ export class CodegenService {
       `import java.net.http.HttpResponse;`,
       `import java.nio.charset.StandardCharsets;`,
       ...(isFormData && readsFiles ? [`import java.nio.file.Files;`] : []),
-      ...(readsFiles ? [`import java.nio.file.Path;`] : []),
+      ...(readsFiles ? [`import java.nio.file.Paths;`] : []),
       ``,
       `// Requires Java 11+: HttpURLConnection cannot send ${prepared.method.toUpperCase() === 'PATCH' ? 'PATCH' : 'GET with a body'}.`,
       `public class TessraClientExample {`,
@@ -284,7 +284,7 @@ export class CodegenService {
     return match[1] + rest;
   }
 
-  /** multipart 본문을 `os`에 쓰는 문장을 만든다. 파일 이름 변수는 필드마다 다른 이름을 쓴다. */
+  /** multipart 본문을 `os`에 쓰는 문장을 만든다. 파일 이름 변수는 필드마다 다른 이름을 쓴다. Path.of()는 Java 11부터 있어 쓰지 않는다. */
   private static generateJavaMultipartLines(formData: FormDataField[], indent: string): string[] {
     const lines: string[] = [];
     formData.forEach((field, index) => {
@@ -294,9 +294,9 @@ export class CodegenService {
         this.validateMultipartHeaderToken('filename', path.basename(field.value));
         const fileName = `fileName${index}`;
         lines.push(
-          `${indent}String ${fileName} = Path.of(${JSON.stringify(field.value)}).getFileName().toString().replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");`,
+          `${indent}String ${fileName} = Paths.get(${JSON.stringify(field.value)}).getFileName().toString().replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");`,
           `${indent}os.write(("--" + boundary + "\\r\\nContent-Disposition: form-data; name=\\"" + ${JSON.stringify(escapedKey)} + "\\"; filename=\\"" + ${fileName} + "\\"\\r\\n\\r\\n").getBytes(StandardCharsets.UTF_8));`,
-          `${indent}os.write(Files.readAllBytes(Path.of(${JSON.stringify(field.value)})));`,
+          `${indent}os.write(Files.readAllBytes(Paths.get(${JSON.stringify(field.value)})));`,
           `${indent}os.write("\\r\\n".getBytes(StandardCharsets.UTF_8));`
         );
       } else {
@@ -316,7 +316,7 @@ export class CodegenService {
 
     if (request.bodyType === 'binary') {
       return [
-        `        byte[] bodyBytes = Files.readAllBytes(Path.of(${JSON.stringify(request.binaryFilePath)}));`,
+        `        byte[] bodyBytes = Files.readAllBytes(Paths.get(${JSON.stringify(request.binaryFilePath)}));`,
         `        try (OutputStream os = connection.getOutputStream()) {`,
         `            os.write(bodyBytes);`,
         `        }`,

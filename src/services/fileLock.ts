@@ -35,8 +35,9 @@ export function tryFileLock(lockPath: string, useOsLock = USE_OS_LOCK): () => vo
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !removeStaleLock(lockPath)) { throw error; }
     createExclusive(lockPath);
   }
-  // 수명을 넘겨 쥐었다면(절전 등) 다른 창이 이미 새 잠금을 만들었을 수 있어 지우지 않는다.
-  return () => { if (Date.now() - acquiredAt < STALE_LOCK_MS) { removeIfPresent(lockPath); } };
+  // 수명을 넘겨 쥐었거나(절전 등) 그사이 시계가 크게 바뀌었다면 다른 창이 이미 새 잠금을 만들었을 수 있어 지우지 않는다.
+  // 단조 시계는 절전 시간을 세지 않는 운영체제가 있어 쓰지 않는다.
+  return () => { if (!isFarFrom(Date.now(), acquiredAt)) { removeIfPresent(lockPath); } };
 }
 
 /**

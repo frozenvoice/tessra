@@ -170,6 +170,21 @@ describe('여러 창의 히스토리 잠금', () => {
     assert.deepStrictEqual(fs.readdirSync(directory), []);
   });
 
+  it('잠금을 쥔 사이 시계가 뒤로 조정되면 다른 창이 새로 만든 잠금을 지우지 않는다', () => {
+    const realNow = Date.now;
+    const ahead = () => realNow() + 3_600_000;
+    Date.now = ahead;
+    let releaseFirst: () => void;
+    try { releaseFirst = tryFileLock(lockPath, false); }
+    finally { Date.now = realNow; }
+    fs.utimesSync(lockPath, new Date(ahead()), new Date(ahead()));
+    const releaseSecond = tryFileLock(lockPath, false);
+    releaseFirst();
+    assert.throws(() => tryFileLock(lockPath, false), { code: 'EEXIST' });
+    releaseSecond();
+    assert.deepStrictEqual(fs.readdirSync(directory), []);
+  });
+
   it('권한 오류는 다른 창의 잠금과 구분한다', () => {
     assert.strictEqual(classifyFileLockError({ code: 'EACCES' }, false), 'failed');
     assert.strictEqual(classifyFileLockError({ code: 'EPERM' }, true), 'denied');
