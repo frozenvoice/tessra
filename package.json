@@ -2,7 +2,7 @@
   "name": "tessra",
   "displayName": "Tessra - API Client",
   "description": "A streamlined, offline-first API testing tool for VS Code. No login, no cloud, no limits.",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "publisher": "frozenvoice",
   "license": "MIT",
   "repository": {
@@ -576,7 +576,7 @@
     "typecheck:tests": "tsc -p src/test/tsconfig.test.json --noEmit",
     "ci": "npm run typecheck && npm test && npm run build",
     "vscode:prepublish": "npm run build",
-    "package": "npx @vscode/vsce package --no-rewrite-relative-links",
+    "package": "npx @vscode/vsce package",
     "pretest": "tsc -p src/test/tsconfig.test.json",
     "test": "mocha dist/test/test/unit/**/*.test.js --timeout 10000",
     "test:unit": "mocha dist/test/test/unit/**/*.test.js --timeout 10000",
