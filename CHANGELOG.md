@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.3
 
 ### Security and data protection
 
@@ -38,6 +38,8 @@
 - Keep folders intact when a folder and its own items are dragged together.
 - Keep XML tags with `>` inside attributes or a DOCTYPE intact, and decode entities once when converting XML to JSON.
 - Keep working when another window finishes a backup import at the same moment.
+
+Read the [English release notes](docs/release-notes-1.4.3.md) or [한국어 릴리스 노트](docs/release-notes-1.4.3.ko.md).
 
 ## 1.4.2
 
