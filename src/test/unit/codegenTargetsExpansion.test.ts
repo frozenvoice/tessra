@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
-import { execFile, execFileSync } from 'child_process';
+import { execFile, execFileSync, spawnSync } from 'child_process';
 import { promisify } from 'util';
 import { CodegenService, CodegenRequest } from '../../services/CodegenService';
 
@@ -219,6 +219,13 @@ describe('Phase 4-4 Codegen expansion (python, go, powershell)', () => {
     return candidates.find((candidate) => hasBinary(candidate, ['-version']));
   }
 
+  /** `1.8.0_482`는 8, `17.0.1`은 17로 읽는다. JDK 8은 버전을 stderr에 쓴다. */
+  function jdkMajorVersion(javac: string): number {
+    const { stdout, stderr } = spawnSync(javac, ['-version'], { encoding: 'utf-8' });
+    const match = /(\d+)(?:\.(\d+))?/.exec(`${stdout}${stderr}`);
+    return match ? Number(match[1] === '1' ? match[2] : match[1]) : 0;
+  }
+
   it('Java form-data 파일 필드가 여러 개여도 변수 이름이 겹치지 않는다', () => {
     const code = CodegenService.generate('java', {
       ...createBaseRequest(),
@@ -233,6 +240,12 @@ describe('Phase 4-4 Codegen expansion (python, go, powershell)', () => {
     assert.strictEqual(names.length, 2);
     assert.strictEqual(new Set(names).size, 2);
     for (const name of names) { assert.ok(code.includes(`filename=\\"" + ${name} + "`)); }
+    // HttpURLConnection 코드는 Java 8에서도 컴파일돼야 한다. Path.of()는 Java 11부터 있다.
+    const binary = CodegenService.generate('java', { ...createBaseRequest(), body: '', bodyType: 'binary', binaryFilePath: '/tmp/a.bin' });
+    for (const source of [code, binary]) {
+      assert.ok(source.includes('HttpURLConnection') && source.includes('import java.nio.file.Paths;'));
+      assert.ok(!source.includes('Path.of('));
+    }
   });
 
   it('Java PATCH는 메서드를 바꾸지 않고 java.net.http.HttpClient로 생성한다', () => {
@@ -267,6 +280,7 @@ describe('Phase 4-4 Codegen expansion (python, go, powershell)', () => {
     const javac = findJdkTool('javac');
     const java = findJdkTool('java');
     if (!javac || !java) { this.skip(); }
+    const hasHttpClient = jdkMajorVersion(javac) >= 11;
 
     const received: Array<{ method?: string; url?: string; headers: http.IncomingHttpHeaders; body: string }> = [];
     const server = http.createServer((req, res) => {
@@ -308,13 +322,18 @@ describe('Phase 4-4 Codegen expansion (python, go, powershell)', () => {
         { key: 'Connection', value: 'keep-alive', enabled: true },
       ];
 
-      for (const method of ['POST', 'PATCH', 'GET']) {
+      for (const method of hasHttpClient ? ['POST', 'PATCH', 'GET'] : ['POST']) {
         const form = await run({ ...common, method, body: '', bodyType: 'formdata', formData: files });
         assert.match(String(form.headers['content-type']), /^multipart\/form-data; boundary=/);
         assert.ok(form.body.includes('name="one"; filename="first.txt"\r\n\r\nFIRST_BYTES\r\n'));
         assert.ok(form.body.includes('name="note"\r\n\r\nhello\r\n'));
         assert.ok(form.body.includes('name="two"; filename="second.txt"\r\n\r\nSECOND_BYTES\r\n'));
       }
+
+      const posted = await run({ ...common, body: '', bodyType: 'binary', binaryFilePath: first });
+      assert.strictEqual(posted.body, 'FIRST_BYTES');
+      // 나머지는 Java 11+의 HttpClient 코드다.
+      if (!hasHttpClient) { return; }
 
       const text = await run({
         ...common,

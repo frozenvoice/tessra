@@ -310,7 +310,7 @@ select option{background:var(--vscode-dropdown-background);color:var(--vscode-dr
 
 /* 환경·기본 헤더 서랍: 요청 메서드와 무관하므로 중립. 마크업은 탭 바로 아래지만 URL 줄 다음에 놓아 출발판을 가르지 않는다 */
 #mainContent{display:contents}
-.split,#emptyPlaceholder{order:2}
+.split,#emptyPlaceholder,#mainContent>.empty-state{order:2}
 .env-editor{order:1;padding:0;border:0;border-bottom:1px solid var(--hair);background:var(--bg)}
 .env-editor.linked-focus-active{outline:2px solid var(--n-focus);outline-offset:-2px}
 .env-editor-title{min-height:32px;margin:0;padding:0 var(--gx);gap:8px;background:var(--band);font-size:13px;color:var(--n-ink)}
