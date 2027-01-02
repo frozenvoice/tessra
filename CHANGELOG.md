@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.2
 
 ### Fixed
 
@@ -15,6 +15,8 @@
 
 - Show a text label on the button that switches vertical tabs to horizontal tabs.
 - Place the source and Override button of a path variable next to its value.
+
+Read the [English release notes](docs/release-notes-1.4.2.md) or [한국어 릴리스 노트](docs/release-notes-1.4.2.ko.md).
 
 ## 1.4.1
 
