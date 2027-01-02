@@ -351,6 +351,8 @@ const envAutoSaved = document.getElementById('envAutoSaved');
 addEnvVarBtn.addEventListener('click', () => {
   if (!canEditEnvironmentVariables()) return;
   envVarRows.appendChild(createEnvironmentVariableRow({ key: '', value: '', enabled: true }));
+  // 행만 스크롤되므로 새 행이 보이는 자리까지 따라간다.
+  envVarRows.lastElementChild?.scrollIntoView?.({ block: 'nearest' });
   refreshEnvironmentEditorCountFromRows();
   envScheduleSave();
 });

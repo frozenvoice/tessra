@@ -241,7 +241,7 @@ function renderPathVariablesSection(tab) {
     return '<div class="path-var-row js-path-var-row" data-key="' + escapeAttr(name) + '" data-mode="environment" data-testid="path-variable-row">' +
       '<div class="path-var-key" title="{{' + escapeAttr(name) + '}}">' + escapeHtml(name) + '</div>' +
       '<div class="path-var-value-wrap">' +
-        '<div class="path-var-readonly" data-testid="path-variable-env-value">' + escapeHtml(envValue) + '</div>' +
+        '<div class="path-var-readonly" data-testid="path-variable-env-value" title="' + escapeAttr(envValue) + '">' + escapeHtml(envValue) + '</div>' +
       '</div>' +
       '<div class="path-var-meta">' + escapeHtml(tr('webview.pathVarSourceEnvironment')) + '</div>' +
       '<button class="ghost-btn path-var-action js-path-var-override" type="button" data-testid="path-variable-override">' + escapeHtml(tr('webview.pathVarOverride')) + '</button>' +

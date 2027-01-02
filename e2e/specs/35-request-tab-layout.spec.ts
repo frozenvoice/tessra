@@ -33,6 +33,15 @@ function activeTabIsReachable(frame: FrameLocator): Promise<boolean> {
   }));
 }
 
+/** 화면에 보이고 다른 요소에 가리지 않아 마우스로 누를 수 있는지 본다. 스크롤해서 맞추지 않는다. */
+function isClickable(frame: FrameLocator, selector: string): Promise<boolean> {
+  return frame.locator(selector).evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return !!hit && element.contains(hit);
+  });
+}
+
 async function openTabs(frame: FrameLocator, total: number): Promise<void> {
   for (let count = await frame.locator('.req-tab').count(); count < total; count += 1) {
     await frame.locator('#addTabBtn').click();
@@ -226,5 +235,65 @@ test.describe('E2E #35 Request panel design and tab layout', () => {
     await expect.poll(() => activeTabIsReachable(frame)).toBe(true);
     const settings = JSON.parse(fs.readFileSync(path.join(tessra.userDataDir, 'User/settings.json'), 'utf8'));
     expect(settings['tessra.requestTabLayout']).toBeUndefined();
+  });
+
+  test('keeps the URL row and the editor in place while long environment and header lists are open', async ({ tessra }) => {
+    const storage = path.join(tessra.userDataDir, 'User/globalStorage/frozenvoice.tessra');
+    const rows = (prefix: string) => Array.from({ length: 30 }, (_, index) => ({ key: `${prefix}${index}`, value: `value-${index}`, enabled: true }));
+    fs.writeFileSync(path.join(storage, 'environments.json'), JSON.stringify([{ id: 'env-e2e', name: 'Dev', variables: [{ key: 'userId', value: '42', enabled: true }, ...rows('VAR_')] }]));
+    fs.writeFileSync(path.join(storage, 'default-headers.json'), JSON.stringify(rows('X-Header-')));
+    const frame = await openNewRequestPanel(tessra.page);
+    await fillUrl(frame, `${tessra.baseUrl}/users/{{userId}}`);
+    const window = await tessra.app.browserWindow(tessra.page);
+    await window.evaluate((win) => win.setBounds({ x: 40, y: 40, width: 1600, height: 720 }));
+    await tessra.page.setViewportSize({ width: 1600, height: 720 });
+
+    // 경로 변수의 출처와 버튼은 값 옆에 붙어 있어야 한 줄로 읽힌다.
+    const gap = await frame.locator('[data-testid="path-variable-row"]').evaluate((row) => {
+      const value = row.querySelector('[data-testid="path-variable-env-value"]')!.getBoundingClientRect();
+      return row.querySelector('[data-testid="path-variable-override"]')!.getBoundingClientRect().left - value.right;
+    });
+    expect(gap).toBeGreaterThan(0);
+    expect(gap).toBeLessThan(160);
+
+    const urlTop = (await frame.locator('.url-bar').boundingBox())!.y;
+    const expectPanelInPlace = async (selectors: string[]) => {
+      for (const selector of ['.status-strip', '[data-testid="request-url"]', '[data-testid="send-request"]', ...selectors]) {
+        await expect.poll(() => isClickable(frame, selector), { message: selector }).toBe(true);
+      }
+      expect((await frame.locator('.url-bar').boundingBox())!.y).toBe(urlTop);
+      expect((await frame.locator('.split').boundingBox())!.height).toBeGreaterThan(100);
+    };
+    const environment = ['#envCloseBtn', '#addEnvVarBtn'];
+    await frame.locator('.status-strip-seg').first().click();
+    await expect(frame.locator('#envEditor input[type="text"]').first()).toBeFocused();
+    await expectPanelInPlace(environment);
+    await shot(tessra, 'long-environment');
+
+    await frame.locator('#addEnvVarBtn').click();
+    await expect(frame.locator('.env-variable-row')).toHaveCount(32);
+    await expect.poll(() => isClickable(frame, '.env-variable-row:last-child .js-env-key')).toBe(true);
+
+    // 두 서랍을 함께 열어도 편집 칸이 남는다.
+    await frame.locator('.status-strip-seg', { hasText: 'Default headers' }).click();
+    await expect(frame.locator('#defaultHeaderRows input[type="text"]').first()).toBeFocused();
+    const headers = ['#defaultHeadersCloseBtn', '#defaultHeadersSaveBtn', '#addDefaultHeaderBtn'];
+    await expectPanelInPlace([...environment, ...headers]);
+    await shot(tessra, 'long-both');
+    await frame.locator('#envCloseBtn').click();
+    await expectPanelInPlace(headers);
+    await frame.locator('#addDefaultHeaderBtn').click();
+    await expect.poll(() => isClickable(frame, '#defaultHeaderRows > :last-child .js-kv-value')).toBe(true);
+    await shot(tessra, 'long-headers');
+    await frame.locator('#defaultHeadersCloseBtn').click();
+
+    // 좁으면 주소가 첫 줄을 다 쓰고 전송 버튼은 둘째 줄로 내려간다.
+    await setWindowWidth(tessra, 760);
+    await expect(frame.locator('html')).toHaveClass(/w-max-460/);
+    const url = (await frame.locator('[data-testid="request-url"]').boundingBox())!;
+    const send = (await frame.locator('[data-testid="send-request"]').boundingBox())!;
+    expect(url.width).toBeGreaterThan((await frame.locator('.url-bar').boundingBox())!.width * 0.6);
+    expect(send.y).toBeGreaterThanOrEqual(url.y + url.height);
+    await shot(tessra, 'narrow-url');
   });
 });
