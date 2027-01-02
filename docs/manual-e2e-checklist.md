@@ -70,9 +70,9 @@ Use the local fixture server in an isolated VS Code host; do not use paid stream
 - With retry enabled, serve a stream that starts with HTTP 500 or POST and then fails. Confirm a single request and no automatic resend after stream start.
 - Repeat ordinary HTTP charset/binary, History cache, TLS and redirect credential regressions. Proxy behavior is only checked when reproducible with a local fixture and isolated host.
 
-## 1.4.0 Smoke
+## 1.4.1 Smoke
 
-Use the packaged 1.4.0 VSIX, isolated profiles, local fixtures and synthetic secrets.
+Use the packaged 1.4.1 VSIX, isolated profiles, local fixtures and synthetic secrets.
 
 - Upgrade a profile created with the published 1.3.0 VSIX that has a saved `tessra.requestPanelTheme` value. Confirm the new design opens with vertical tabs, and that collections, history, drafts and the settings file are unchanged.
 - Switch the tab layout with the button while typing in the Body editor. Confirm the text, focus and undo remain, and that panels narrower than 680 px show tabs on top.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.1
+
+### Fixed
+
+- Open the release notes, changelog and documentation links on the Marketplace page. In 1.4.0 they led to a 404 page.
+
+No extension code changes. Read the [English release notes](docs/release-notes-1.4.1.md) or [한국어 릴리스 노트](docs/release-notes-1.4.1.ko.md).
+
 ## 1.4.0
 
 ### New features
