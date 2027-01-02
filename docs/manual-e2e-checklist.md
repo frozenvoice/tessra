@@ -71,14 +71,17 @@ Use the local fixture server in an isolated VS Code host; do not use paid stream
 - With retry enabled, serve a stream that starts with HTTP 500 or POST and then fails. Confirm a single request and no automatic resend after stream start.
 - Repeat ordinary HTTP charset/binary, History cache, TLS and redirect credential regressions. Proxy behavior is only checked when reproducible with a local fixture and isolated host.
 
-## 1.4.2 Smoke
+## 1.4.3 Smoke
 
-Use the packaged 1.4.2 VSIX, isolated profiles, local fixtures and synthetic secrets.
+Use the packaged 1.4.3 VSIX, isolated profiles, local fixtures and synthetic secrets.
 
 - Upgrade a profile created with the published 1.3.0 VSIX that has a saved `tessra.requestPanelTheme` value. Confirm the new design opens with vertical tabs, and that collections, history, drafts and the settings file are unchanged.
 - Switch the tab layout with the button while typing in the Body editor. Confirm the text, focus and undo remain, and that panels narrower than 680 px show tabs on top.
 - Check the request panel in VS Code light, dark and high contrast themes.
 - Open an environment and a default header list with more than 20 rows, one at a time and together. Confirm the URL row, Send and the request editor stay on screen, and that a new row is visible after adding it.
+- Edit a saved request, reopen VS Code and close the tab. Confirm it asks first, and that an untouched new tab closes without asking.
+- Start a collection run with a delay, then run another collection. Confirm the question, and that the first run stops only after you agree.
+- Run a collection whose test name contains a protected value. Confirm the panel and the exported reports show `[secret]`.
 - Send requests at the same time from two windows that use the same profile. Confirm both windows' entries remain in History.
 - Type with an IME (Korean or Japanese) in the Body editor while a response arrives. Confirm the composition is not interrupted.
 - Open the same profile in two VS Code windows. Save a request in one, then save the older copy in the other. Confirm the overwrite question, and that both windows' tabs appear after the panel is reopened. Change different variables of one environment in each window and confirm both changes remain. Save default headers in one window, then in the other, and confirm the overwrite question. Rename a custom profile in one window, focus the other, and confirm it switches to the new name.
