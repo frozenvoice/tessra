@@ -226,6 +226,13 @@ describe('RequestPanel draft persistence', () => {
     assert.deepStrictEqual(storage.getTabState()?.tabs, []);
   });
 
+  it('tells the tab that its save failed so a later save cannot close it', async () => {
+    Panel.collectionProvider = { saveRequest: async () => { throw new Error('Synthetic save failure'); } } as never;
+    await assert.rejects(panel.handleMessage({ type: MessageType.SaveRequest, sessionId: 'session', tabId: 'tab-a',
+      method: 'GET', url: 'https://example.test/' }), /Synthetic/);
+    assert.deepStrictEqual(posted, [{ type: MessageType.SaveRequestResult, tabId: 'tab-a', saved: false }]);
+  });
+
   for (const type of [MessageType.SaveRequest, MessageType.SaveResponseBody, MessageType.PickFile] as const) {
     it(`delivers a completed ${type} result to the current session`, async () => {
       Panel.collectionProvider = { saveRequest: async () => ({ requestId: 'saved', name: 'Saved' }) } as never;

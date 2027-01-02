@@ -70,6 +70,32 @@ export function sanitizePreviewDocument(doc: Document): void {
   });
 }
 
+const PREVIEW_ID_PREFIX = 'tessra-preview-';
+const ID_REFERENCE_ATTRIBUTES = ['for', 'form', 'list', 'headers', 'aria-labelledby', 'aria-describedby', 'aria-controls', 'aria-owns',
+  'aria-flowto', 'aria-activedescendant', 'aria-details', 'aria-errormessage'];
+
+/** 응답의 id가 패널 요소의 id와 겹치지 않게 바꾸고, 문서 안에서 그 id를 가리키던 곳도 함께 바꾼다. */
+export function isolatePreviewIds(doc: Document): void {
+  const elements = Array.from(doc.querySelectorAll('*'));
+  const ids = new Set(elements.map((element) => element.getAttribute('id')).filter((id): id is string => !!id));
+  if (ids.size === 0) return;
+  const rename = (id: string) => ids.has(id) ? PREVIEW_ID_PREFIX + id : id;
+  for (const element of elements) {
+    for (const attribute of Array.from(element.attributes)) {
+      const name = attribute.name.toLowerCase();
+      const value = attribute.value;
+      let next = value;
+      if (name === 'id') next = rename(value);
+      else if ((name === 'href' || name === 'xlink:href') && value.startsWith('#')) next = '#' + rename(value.slice(1));
+      else if (ID_REFERENCE_ATTRIBUTES.includes(name)) next = value.split(/\s+/).map(rename).join(' ');
+      else if (value.includes('url(')) {
+        next = value.replace(/url\(\s*(["']?)#([^"')]+)\1\s*\)/g, (_match, quote: string, id: string) => 'url(' + quote + '#' + rename(id) + quote + ')');
+      }
+      if (next !== value) attribute.value = next;
+    }
+  }
+}
+
 function collapseWhitespace(text: string): string {
   return text.split(/[ \r\n\t\f]+/).filter(Boolean).join(' ');
 }
@@ -86,6 +112,7 @@ function extractPreviewDescription(doc: Document): string {
 export function buildPreviewPayload(doc: Document, locale: HtmlPreviewLocale): HtmlPreviewPayload {
   const blockedAssets = countPreviewExternalAssets(doc);
   sanitizePreviewDocument(doc);
+  isolatePreviewIds(doc);
   const bodyHtml = doc.body?.innerHTML.trim() || '';
   const bodyText = collapseWhitespace(doc.body?.textContent || '');
   return {

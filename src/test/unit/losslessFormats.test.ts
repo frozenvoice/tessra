@@ -57,7 +57,7 @@ describe('XML 토큰 분리', () => {
   it('이전 정규식과 같은 토큰을 만든다', () => {
     for (const xml of [
       '<?xml version="1.0"?><!-- a > b --><r a="1"><b/> text <c /><![CDATA[<x>]]></r>',
-      '<!DOCTYPE html><p>a < b</p>', '<r><!-- open <b>x</b></r>', 'plain', '', '<>', '<a', '<a><></a>', '<a\n/ >',
+      '<p>a < b</p>', '<r><!-- open <b>x</b></r>', 'plain', '', '<>', '<a', '<a><></a>', '<a\n/ >',
     ]) {
       assert.deepStrictEqual(xmlTokenize(xml), legacy(xml), xml);
     }

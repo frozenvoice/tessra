@@ -24,6 +24,7 @@ describe('Extension storage commands', () => {
   let beforeRead: () => void;
   let quickPicks: Array<(items: Array<{ profileName?: string; label: string }>) => unknown>;
   let inputs: string[];
+  let validateInput: ((value: string) => string | undefined) | undefined;
   let configListeners: Array<(event: { affectsConfiguration(key: string): boolean }) => void>;
   let focusWindow: (state: { focused: boolean }) => void;
   let configUpdate: (key: string, value: string) => Promise<void>;
@@ -87,7 +88,9 @@ describe('Extension storage commands', () => {
         showErrorMessage: notify('error'), showWarningMessage: notify('warning'), showInformationMessage: notify('info'),
         showOpenDialog: async () => selectedFiles.map(fsPath => ({ fsPath })),
         showQuickPick: async (items: never[]) => quickPicks.shift()?.(items),
-        showInputBox: async () => inputs.shift(),
+        showInputBox: async (options?: { validateInput?(value: string): string | undefined }) => {
+          validateInput = options?.validateInput; return inputs.shift();
+        },
       },
       commands: {
         registerCommand: (name: string, callback: (...args: unknown[]) => unknown) => { commands.set(name, callback); return { dispose() {} }; },
@@ -282,6 +285,9 @@ describe('Extension storage commands', () => {
     assert.strictEqual(settings.workspaceProfile, 'team');
     assert.deepStrictEqual(storage.getCollections(), []);
     assert.deepStrictEqual(storage.listProfiles(), ['default', 'platform', 'team']);
+    assert.strictEqual(validateInput!('next'), undefined);
+    assert.strictEqual(validateInput!('platform'), undefined, 'an existing profile can still be opened by name');
+    assert.match(validateInput!('a/b')!, /invalid characters/i);
   });
 
   const history = (id: string, pinned = false): HistoryEntry => ({ id, pinned, timestamp: 1, response: null,

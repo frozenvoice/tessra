@@ -206,7 +206,7 @@ export function xmlBuildInline(tokens: XmlToken[], indent: string): string {
         i += 3;
         continue;
       }
-      if (i + 3 < tokens.length && tokens[i + 1].type === 'self' && tokens[i + 2].type === 'close') {
+      if (i + 2 < tokens.length && tokens[i + 1].type === 'self' && tokens[i + 2].type === 'close') {
         lines.push(indentStr(depth, indent) + t.value + tokens[i + 1].value + tokens[i + 2].value);
         i += 3;
         continue;

@@ -235,10 +235,11 @@ export function createScriptRealmBootstrap(serializedInput: string): string {
   const state = { logs: [], tests: [] };
   const envEntries = [];
 
+  // {{variable}} 치환과 같은 값을 보도록 활성 행 중 마지막을 고른다.
   function findEnvIndex(name) {
     const normalizedName = primitiveText(name);
-    for (let index = 0; index < envEntries.length; index += 1) {
-      if (envEntries[index].key === normalizedName) { return index; }
+    for (let index = envEntries.length - 1; index >= 0; index -= 1) {
+      if (envEntries[index].enabled && envEntries[index].key === normalizedName) { return index; }
     }
     return -1;
   }
@@ -255,13 +256,15 @@ export function createScriptRealmBootstrap(serializedInput: string): string {
     const entry = nullObject();
     entry.key = normalizedName;
     entry.value = serialized;
-    entry.enabled = index < 0 ? true : envEntries[index].enabled;
+    entry.enabled = true;
     if (index < 0) { arrayPush.call(envEntries, entry); } else { envEntries[index] = entry; }
   }
 
   function envUnset(name) {
-    const index = findEnvIndex(primitiveText(name));
-    if (index >= 0) { envEntries.splice(index, 1); }
+    const normalizedName = primitiveText(name);
+    for (let index = findEnvIndex(normalizedName); index >= 0; index = findEnvIndex(normalizedName)) {
+      envEntries.splice(index, 1);
+    }
   }
 
   function envToList() {
@@ -292,7 +295,7 @@ export function createScriptRealmBootstrap(serializedInput: string): string {
   envApi.toObject = () => {
     const result = nullObject();
     for (let index = 0; index < envEntries.length; index += 1) {
-      result[envEntries[index].key] = envEntries[index].value;
+      if (envEntries[index].enabled) { result[envEntries[index].key] = envEntries[index].value; }
     }
     return result;
   };

@@ -170,6 +170,7 @@ export function filterCollectionRunEntriesBySelection(
 export class CollectionRunner {
   private collectionRunAbort = false;
   private activeRunId = 0;
+  private runningRunId: number | null = null;
   private stoppedRunIds = new Set<number>();
   private currentCollectionRequest: SendHandle | null = null;
   private currentCollectionPreparationAbort: AbortController | null = null;
@@ -238,8 +239,14 @@ export class CollectionRunner {
     this.currentCollectionDelayCancel = null;
   }
 
+  /** 중지 요청을 받은 실행은 마지막 요청을 정리하는 중이어도 끝난 것으로 본다. */
+  isRunning(): boolean {
+    return this.runningRunId !== null && !this.isRunStopped(this.runningRunId);
+  }
+
   reset(): void {
     this.stop();
+    this.runningRunId = null;
     ++this.activeRunId;
     this.stoppedRunIds.clear();
     this.lastCollectionRunRequests = [];
@@ -275,6 +282,22 @@ export class CollectionRunner {
     if (!this.host.isExecutionContextCurrent(context)) { return; }
     this.stoppedRunIds.clear();
     this.collectionRunAbort = false;
+    this.runningRunId = runId;
+    try {
+      await this.executeCollectionRun(runId, context, name, requests, rawOptions, selectionTotals);
+    } finally {
+      if (this.runningRunId === runId) { this.runningRunId = null; }
+    }
+  }
+
+  private async executeCollectionRun(
+    runId: number,
+    context: ExecutionContext,
+    name: string,
+    requests: Array<{ name: string; request: Request }>,
+    rawOptions: CollectionRunnerOptions,
+    selectionTotals?: CollectionRunSelectionTotals
+  ): Promise<void> {
     this.currentCollectionRequest = null;
     this.currentCollectionDelayCancel = null;
     const options = normalizeCollectionRunnerOptions(rawOptions);
@@ -681,10 +704,11 @@ export class CollectionRunner {
           this.host.saveEnvironmentChanges(input.context, vars, testResult.envVariables, redactor);
         }
         vars = testResult.envVariables;
+        // 결과는 화면과 내보낸 보고서에 그대로 남으므로 단일 실행과 같은 규칙으로 비밀값을 가린다.
         tests = testResult.result.tests.map((test) => ({
-          name: test.name,
+          name: redactor.mask(test.name),
           passed: test.passed,
-          ...(test.error ? { error: test.error } : {}),
+          ...(test.error ? { error: redactor.mask(test.error) } : {}),
         }));
         const failedTests = tests.filter((test) => !test.passed).length;
         if (failedTests > 0) {

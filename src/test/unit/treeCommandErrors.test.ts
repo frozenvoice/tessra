@@ -51,6 +51,7 @@ describe('Tree command error delivery', () => {
     }
     class EnvironmentProvider {
       getActiveEnvironmentName() { return null; }
+      onDidRestoreActiveEnvironment() {}
       createEnvironment = mutate;
       renameEnvironment = mutate;
       deleteEnvironment = mutate;

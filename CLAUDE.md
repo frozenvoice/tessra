@@ -22,6 +22,7 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 - `Ctrl+Enter` / `Cmd+Enter` 전송
 - 진행 중 요청 취소
 - 요청 상태 표시와 응답 상태 애니메이션
+- 저장·파일 선택 메시지는 `tabId`로 요청한 탭에만 적용한다. 저장하지 않은 편집이 있는 저장 요청 탭은 `savedSnapshot`을 함께 저장해 복원 후에도 미저장 상태를 판정한다.
 - 전송·응답·취소·WebSocket 메시지처럼 실행 상태만 바뀌면 `renderRequestActivity()`로 응답 영역과 실행 버튼만 갱신한다. 입력 요소를 교체하면 포커스·undo·한글 조합이 사라지므로 `renderContent()`는 탭이나 HTTP/WebSocket 화면 구성이 바뀔 때만 쓴다.
 - URL↔Params 동기화는 비활성 행·중복 키·원문 인코딩을 유지한다 (`src/services/urlQuery.ts`). 같은 이름의 헤더는 모두 보내고 단일 값 헤더는 마지막만 쓴다. URL userinfo는 Basic 인증으로 보내며 교차 origin에서 제거한다. HEAD를 제외한 모든 메서드의 Body를 전송한다.
 - `ws://` / `wss://` WebSocket 탭 자동 감지, 연결 / 연결 해제, 텍스트 메시지 전송, frame/message size limit, 선택형 protocol-level ping keepalive
@@ -62,6 +63,7 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 - 컬렉션 러너 delay / iterations / stop-on-failure 옵션
 - 컬렉션 러너 요청별 단언 상세·실패 진단 및 마스킹된 JSON / Markdown 보고서 내보내기
 - 컬렉션 러너에서 실패한 요청만 재실행
+- 실행 중에 다른 컬렉션을 실행하면 중지 여부를 먼저 묻는다. 설정 화면으로 바뀐 뒤 늦게 온 진행 메시지는 그리지 않는다.
 - 컬렉션 러너 판정: 테스트가 있으면 테스트 결과, 없으면 HTTP 400 이상과 전송 오류를 실패로 본다
 - 컬렉션 러너 실행 결과는 각 요청의 history 저장 설정이 켜져 있으면 history에 저장
 - History pin / filter / 날짜 그룹화 / prune, 보존 개수 설정 진입점
@@ -103,7 +105,7 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 - Tessra Script utilities: `pm.crypto.sha256` / `hmacSha256`, `pm.encoding.base64Encode` / `base64Decode`, `pm.uuid`, `pm.time.unix` / `unixMs` (JSON 입출력, VM 내부 API, 호스트 객체·함수 미노출; OS 샌드박스 보장은 아님: `docs/script-security.md`)
 - `tessra.scriptTimeoutMs` 기반 실행 제한 시간
 - import로 들어온 스크립트는 요청 탭에서 신뢰 처리하기 전까지 기본 비활성화. VS Code Webview는 `window.confirm`을 막으므로 확인은 패널 대화상자(`showConfirmOverlay`)로 하고 Cancel에 먼저 포커스를 둔다
-- 실행 당시 프로필·환경·세대를 고정하며 스크립트의 set/unset 변경분만 저장한다. 같은 키의 동시 수정은 보존하고 경고하며, 변경 없는 실행은 환경 파일을 쓰지 않는다.
+- 실행 당시 프로필·환경·세대를 고정하며 스크립트의 set/unset 변경분만 저장한다. 같은 키의 동시 수정은 보존하고 경고하며, 변경 없는 실행은 환경 파일을 쓰지 않는다. 스크립트는 `{{variable}}` 치환과 같이 활성 행 중 마지막 값을 읽고 쓰며 꺼 둔 행은 읽지도 바꾸지도 않는다. 실행 중 환경이 삭제됐으면 저장만 건너뛰고 알린다.
 - 프로필 변경/패널 종료 시 Body 준비·전송·재시도·러너·WebSocket을 취소하고 이전 결과를 폐기한다. HTTP/리다이렉트는 http/https만 허용하며 러너 WS 항목은 미지원 오류로 처리한다.
 - 일반 저장 JSON의 파싱/구조 검증이 실패하면 원본의 `.corrupt-*` 백업 복사를 시도하고 경고한다. 메모리 기본값을 사용하되 해당 파일의 저장과 불완전한 workspace backup 생성을 차단한다. 손상 history의 추가 저장은 건너뛰고 HTTP 응답은 유지한다. 원본 복구 또는 별도 보관 후 재로드/정상 읽기로 보호를 해제한다.
 - 프로필 변경 전 flush는 요청 ID가 일치하는 응답의 디스크 저장 후에만 성공한다. 지연/실패 시 정상 변경 명령을 중단한다. 직접 설정 변경과 패널 종료에서도 캐시된 초안은 원래 프로필에 저장한다.
@@ -115,7 +117,7 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 - Copy as cURL
 - OpenAPI import와 path parameter placeholder 변환. 예시 Body·form 필드는 중첩 `$ref`·`allOf`·`oneOf`·`anyOf`를 따라가며 순환·깊이·노드 수를 제한한다
 - Tessra JSON collection import
-- Tessra workspace backup import는 파일 교체 전 기존 5파일의 바이트·부재 상태를 기록한다. 교체 중 종료되면 다음 프로필 접근에서 원본을 복구한다. 복구 자체가 중단되면 원본이 유효하고 기록한 소유자가 종료했음을 확인한 뒤 자동 재개한다. 이전 형식의 빈 잠금·소유자 확인 불가·복구 원본 부재는 남은 파일과 사전 백업 확인 조치를 표시한다. 복구 첫 쓰기 전에 모든 원본의 JSON·구조를 검증하며 불완전한 복구 원본은 보존한다. 복원한 컬렉션 안의 스크립트는 요청 탭에서 다시 신뢰해야 한다.
+- Tessra workspace backup import는 파일 교체 전 기존 5파일의 바이트·부재 상태를 기록한다. 교체 중 종료되면 다음 프로필 접근에서 원본을 복구한다. 복구 자체가 중단되면 원본이 유효하고 기록한 소유자가 종료했음을 확인한 뒤 자동 재개한다. 다른 창이 방금 끝낸 것이 확인되면(소유 창이 살아 있거나 5파일이 원본과 일치) 잠금을 풀고 계속한다. 이전 형식의 빈 잠금·소유자 확인 불가·복구 원본 부재는 남은 파일과 사전 백업 확인 조치를 표시한다. 복구 첫 쓰기 전에 모든 원본의 JSON·구조를 검증하며 불완전한 복구 원본은 보존한다. 복원한 컬렉션 안의 스크립트는 요청 탭에서 다시 신뢰해야 한다.
 - Postman collection import / export (컬렉션·폴더 상속 인증 적용, 미지원 인증과 컬렉션·폴더 스크립트는 경고)
 - Postman environment import / export
 - 보호 변수의 workspace/Postman 환경 export는 참조만 포함하고 import/restore는 새 참조로 값 입력 필요 상태를 만든다. 앱이 생성하는 history/요청 metadata/코드/진단/스크립트 로그는 알려진 값과 일반 인코딩을 마스킹 또는 변수 참조로 보존한다. 실제 통신/서버 응답은 변경하지 않으며 신뢰된 script의 임의 변환/서버 echo를 완전히 검출한다는 보장은 없다.
@@ -195,7 +197,7 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 
 ## 품질 기준
 - 요청 패널 UI는 탭, 주요 액션, 행 삭제 버튼, 응답 액션 메뉴의 키보드 접근성과 포커스 표시를 유지한다
-- 수동 E2E 검증 범위는 `docs/manual-e2e-checklist.md` 기준으로 관리한다 (릴리스 전 최신 버전 Smoke 섹션 포함). stable UI E2E는 `npm run test:e2e` 기준 **46개 / 36파일**이며 요청 탭 배치, Collection Runner·보고서, WebSocket, 환경·헤더·Auth·Scripts·Settings·Path Variables, 좁은 패널 geometry, Body scroll ownership, 응답 키보드 탐색, 초안·탭 복제·timer 보존, 스크립트 신뢰 대화상자·입력 포커스 유지, 실행 환경·프로필 격리, HTML·이미지 Preview, History 연속 완료·핀·필터·삭제, multipart, 응답 charset·경고, 전체 네트워크 deadline을 포함한다. 수동 전체 CI는 `test:e2e:ui-regressions`(#18/#19/#20) critical UI regression contracts를 전체 suite 전에 별도 step으로 실행한다.
+- 수동 E2E 검증 범위는 `docs/manual-e2e-checklist.md` 기준으로 관리한다 (릴리스 전 최신 버전 Smoke 섹션 포함). stable UI E2E는 `npm run test:e2e` 기준 **51개 / 37파일**이며 요청 탭 배치, Collection Runner·보고서, WebSocket, 환경·헤더·Auth·Scripts·Settings·Path Variables, 좁은 패널 geometry, Body scroll ownership, 응답 키보드 탐색, 초안·탭 복제·timer 보존, 탭별 높이·미저장 편집 복원·소켓 정리·JSON 전체 펼치기·실행 중 러너 교체, 스크립트 신뢰 대화상자·입력 포커스 유지, 실행 환경·프로필 격리, HTML·이미지 Preview, History 연속 완료·핀·필터·삭제, multipart, 응답 charset·경고, 전체 네트워크 deadline을 포함한다. 수동 전체 CI는 `test:e2e:ui-regressions`(#18/#19/#20) critical UI regression contracts를 전체 suite 전에 별도 step으로 실행한다.
 - UI 품질 원칙: DOM visible만으로 layout PASS 금지, popup/menu viewport geometry 검증, variable warning은 occurrence resolution 기준, scrollable editor는 scroll owner 수 + wheel interaction 검증, Request Panel layout은 narrow-width/short-height BrowserWindow에서 검증.
 - 노선(Route Line) 계약: 색면은 출발·도착 두 곳만. pill wall / soft-card / Send success-green / 테마 프리셋 재도입 금지
 

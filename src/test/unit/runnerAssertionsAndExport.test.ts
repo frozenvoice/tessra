@@ -4,6 +4,7 @@ import * as vm from 'vm';
 import type { CollectionRunnerHost } from '../../panels/requestPanel/CollectionRunner';
 import { formatCollectionRunReportJson, formatCollectionRunReportMarkdown, redactRunnerReportUrl } from '../../panels/requestPanel/runnerReport';
 import { HttpService } from '../../services/HttpService';
+import { SecretRedactor } from '../../services/secretVariables';
 import { CollectionItem, KeyValue, MessageType, Request } from '../../models/types';
 import { getRequestPanelRunnerClientScript } from '../../panels/requestPanel/requestPanelRunnerClientScript';
 
@@ -161,6 +162,37 @@ pm.test('body check fails intentionally', () => pm.expect(pm.response.json().ok)
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it('테스트 이름과 오류에 들어간 비밀값을 가리고 실행 상태를 알린다', async () => {
+    const CollectionRunner = loadCollectionRunner();
+    const server = http.createServer((_req, res) => res.end('{}'));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+    try {
+      const posted: Array<Record<string, unknown>> = [];
+      const running: boolean[] = [];
+      const token = { id: '11111111-1111-4111-8111-111111111111', key: 'token', value: 'synthetic-secret-value', enabled: true,
+        secretRef: { id: '22222222-2222-4222-8222-222222222222' } };
+      const host: CollectionRunnerHost = {
+        captureExecutionContext: () => ({ profileName: 'default', profileId: 'default', environmentId: null, generation: 1 }),
+        isExecutionContextCurrent: () => true,
+        postMessage: (msg) => { posted.push(msg as Record<string, unknown>); running.push(runner.isRunning()); },
+        resolveSecretVariables: async (_context, variables) => ({ variables, redactor: new SecretRedactor([token]) }),
+        getActiveVariables: () => [token], getDefaultHeaders: () => [], getAllowInsecureCertificates: () => false,
+        getScriptTimeoutMs: () => 2000, saveEnvironmentChanges: () => undefined, saveToHistory: () => undefined, refreshHistory: () => undefined,
+      };
+      const runner = new CollectionRunner(new HttpService(), host);
+      assert.strictEqual(runner.isRunning(), false);
+      const script = `const value = pm.environment.get('token');
+pm.test('uses ' + value, () => { throw new Error('bad ' + value); });`;
+      await runner.runCollection('Secrets', [{ id: 'i', type: 'request', name: 'R', request: makeRequest('i', 'R', url, script) }]);
+      assert.ok(running[0]);
+      assert.strictEqual(runner.isRunning(), false);
+      assert.match(JSON.stringify(posted), /"name":"uses /);
+      assert.ok(!JSON.stringify(posted).includes('synthetic-secret-value'));
+      assert.ok(!runner.buildLastRunReport('json')!.content.includes('synthetic-secret-value'));
+    } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
   });
 
   it('테스트가 있으면 테스트 결과로, 없으면 HTTP 상태로 성공을 판단하고 저장된 JSON 요청에 Content-Type을 붙인다', async () => {

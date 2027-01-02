@@ -218,11 +218,13 @@ function renderPathVariablesSection(tab) {
     var hasOverride = Object.prototype.hasOwnProperty.call(overrideMap, name);
     var hasEnv = hasEnvironmentPathVariable(name);
     var envValue = hasEnv ? getEnvironmentPathVariableValue(name) : '';
-    if (hasOverride || !hasEnv) {
+    // 환경 값이 비어 있으면 저장할 덮어쓰기 값도 없다. 값을 입력할 때까지 입력란만 연다.
+    var isEditing = hasEnv && !hasOverride && tab._pathVariableEditing === name;
+    if (hasOverride || !hasEnv || isEditing) {
       var value = hasOverride ? overrideMap[name] : '';
       var actionLabel = hasEnv ? tr('webview.pathVarReset') : tr('webview.pathVarClear');
       var actionClass = hasEnv ? 'js-path-var-reset' : 'js-path-var-clear';
-      var showAction = hasOverride;
+      var showAction = hasOverride || isEditing;
       var envHint = hasEnv && hasOverride
         ? '<span class="path-var-env-hint">' + escapeHtml(tf('webview.pathVarEnvHint', { value: envValue })) + '</span>'
         : '';
@@ -232,7 +234,7 @@ function renderPathVariablesSection(tab) {
           '<input class="path-var-input js-path-var-value" type="text" data-testid="path-variable-value" spellcheck="false" placeholder="' + escapeAttr(tr('webview.pathVarEnterValue')) + '" value="' + escapeAttr(value) + '" aria-label="' + escapeAttr(tf('webview.pathVarValueAria', { name: name })) + '"/>' +
           envHint +
         '</div>' +
-        '<div class="path-var-meta">' + escapeHtml(hasOverride ? tr('webview.pathVarSourceRequest') : tr('webview.pathVarSourceUnresolved')) + '</div>' +
+        '<div class="path-var-meta">' + escapeHtml(hasOverride || isEditing ? tr('webview.pathVarSourceRequest') : tr('webview.pathVarSourceUnresolved')) + '</div>' +
         (showAction
           ? '<button class="ghost-btn path-var-action ' + actionClass + '" type="button" data-testid="path-variable-reset">' + escapeHtml(actionLabel) + '</button>'
           : '<span class="path-var-action-spacer" aria-hidden="true"></span>') +
@@ -318,6 +320,10 @@ function removePathVariableOverride(tab, key) {
   }));
 }
 
+function findPathVariableInput(mc, key) {
+  return mc.querySelector('.js-path-var-row[data-key="' + CSS.escape(key) + '"] .js-path-var-value');
+}
+
 function bindPathVariablesSection(mc) {
   var section = mc && mc.querySelector('.js-path-variables');
   if (!section || section.dataset.bound === '1') return;
@@ -333,13 +339,14 @@ function bindPathVariablesSection(mc) {
     var wasOverride = row.dataset.override === '1';
     var isActive = isActivePathVariableOverrideValue(nextValue);
     if (isActive) {
+      tab._pathVariableEditing = null;
       upsertPathVariableOverride(tab, row.dataset.key, nextValue);
     } else {
       removePathVariableOverride(tab, row.dataset.key);
     }
     if (wasOverride !== isActive) {
       refreshPathVariablesSection(mc);
-      var nextInput = mc.querySelector('.js-path-var-row[data-key="' + row.dataset.key + '"] .js-path-var-value');
+      var nextInput = findPathVariableInput(mc, row.dataset.key);
       if (nextInput) {
         nextInput.focus();
         try { nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length); } catch (_) {}
@@ -360,12 +367,15 @@ function bindPathVariablesSection(mc) {
       var envSeed = hasEnvironmentPathVariable(overrideRow.dataset.key)
         ? getEnvironmentPathVariableValue(overrideRow.dataset.key)
         : '';
+      // 보호된 변수는 값 대신 표시용 문자열만 받으므로 그대로 덮어쓰면 그 문자열이 전송된다.
+      if (envSeed === '[secret]' || envSeed === '{{' + overrideRow.dataset.key + '}}') envSeed = '';
+      tab._pathVariableEditing = isActivePathVariableOverrideValue(envSeed) ? null : overrideRow.dataset.key;
       upsertPathVariableOverride(tab, overrideRow.dataset.key, envSeed);
       refreshPathVariablesSection(mc);
       markDirty();
       refreshDraftInsights(mc);
       debouncePersist();
-      var focusInput = mc.querySelector('.js-path-var-row[data-key="' + overrideRow.dataset.key + '"] .js-path-var-value');
+      var focusInput = findPathVariableInput(mc, overrideRow.dataset.key);
       focusInput?.focus();
       focusInput?.select?.();
       return;
@@ -374,6 +384,7 @@ function bindPathVariablesSection(mc) {
     if (resetBtn) {
       var resetRow = resetBtn.closest('.js-path-var-row');
       if (!resetRow || !resetRow.dataset.key) return;
+      tab._pathVariableEditing = null;
       removePathVariableOverride(tab, resetRow.dataset.key);
       refreshPathVariablesSection(mc);
       markDirty();

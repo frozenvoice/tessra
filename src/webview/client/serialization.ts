@@ -6,6 +6,8 @@ import type {
   ScriptsConfigEntry,
   TabData,
 } from './types';
+import { parseQueryString, splitUrlParts } from '../../services/urlQuery';
+import { DEFAULT_MAX_RESPONSE_SIZE_KB, normalizeMaxResponseSizeSetting } from './tabState';
 
 function createFallbackFieldId(): string {
   return 'fd_' + Math.random().toString(36).slice(2, 10);
@@ -128,26 +130,12 @@ export function collectFormData(container: ParentNode | null | undefined): FormD
 export function parseBulkKeyValueText(text: string, target: 'headers' | 'params'): KeyValueEntry[] {
   const source = String(text || '').trim();
   if (!source) return [];
-  if (target === 'params') {
-    let query = source;
-    const question = query.indexOf('?');
-    if (question >= 0) query = query.substring(question + 1);
-    if (query.indexOf('&') >= 0 && query.indexOf('\n') < 0) {
-      return query
-        .split('&')
-        .filter(Boolean)
-        .map((part) => {
-          const eqIndex = part.indexOf('=');
-          if (eqIndex < 0) {
-            return { key: decodeURIComponent(part), value: '', enabled: true };
-          }
-          return {
-            key: decodeURIComponent(part.substring(0, eqIndex).replace(/\+/g, ' ')),
-            value: decodeURIComponent(part.substring(eqIndex + 1).replace(/\+/g, ' ')),
-            enabled: true,
-          };
-        })
-        .filter((item) => !!item.key);
+  if (target === 'params' && source.indexOf('\n') < 0) {
+    const question = source.indexOf('?');
+    // URL을 통째로 붙여 넣으면 fragment는 쿼리가 아니다. 쿼리만 붙여 넣은 값의 #은 그대로 둔다.
+    const query = question >= 0 ? splitUrlParts(source).query : source;
+    if (query.indexOf('&') >= 0) {
+      return parseQueryString(query).map((pair) => ({ ...pair, enabled: true }));
     }
   }
 
@@ -260,7 +248,7 @@ export function isTabStateDirty(
       tab.followRedirects ||
       tab.saveToHistory === false ||
       (tab.tlsValidation && tab.tlsValidation !== 'default') ||
-      tab.maxResponseSizeKb ||
+      normalizeMaxResponseSizeSetting(tab.maxResponseSizeKb) !== DEFAULT_MAX_RESPONSE_SIZE_KB ||
       tab.retryCount ||
       tab.retryDelayMs ||
       tab.stopAfterHeaders ||

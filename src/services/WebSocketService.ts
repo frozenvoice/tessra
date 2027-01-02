@@ -309,6 +309,10 @@ export class WebSocketConnection extends EventEmitter {
     if (this.closed || this.closing) {
       throw new Error('WebSocket is closed');
     }
+    // upgrade 요청보다 먼저 쓴 프레임은 서버가 잘못된 HTTP 요청으로 읽어 연결 자체가 실패한다.
+    if (!this.handshakeComplete) {
+      throw new Error('WebSocket is not connected yet');
+    }
     const length = payload.length;
     const lengthBytes = length < 126
       ? Buffer.from([0x80 | opcode, 0x80 | length])
@@ -374,18 +378,20 @@ export class WebSocketService {
 
     const isSecure = url.protocol === 'wss:';
     const port = Number(url.port || (isSecure ? 443 : 80));
+    // URL의 IPv6 주소에는 대괄호가 붙지만 연결과 인증서 이름 검증에는 주소만 쓴다. IP는 SNI로 보내지 않는다.
+    const host = url.hostname.replace(/^\[(.*)\]$/, '$1');
     const key = crypto.randomBytes(16).toString('base64');
     const expectedAccept = crypto.createHash('sha1').update(key + WS_GUID).digest('base64');
     // 변수 치환이 끝난 최종 헤더를 transport 생성 전에 검증한다.
     const requestHeaders = this.buildHandshakeHeaders(url, key, headers);
     const socket = isSecure
       ? tls.connect({
-        host: url.hostname,
+        host,
         port,
-        servername: url.hostname,
+        ...(net.isIP(host) ? {} : { servername: host }),
         rejectUnauthorized: options.allowInsecureHttps === true ? false : true,
       })
-      : net.connect({ host: url.hostname, port });
+      : net.connect({ host, port });
     const connection = new WebSocketConnection(
       socket,
       expectedAccept,

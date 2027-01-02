@@ -118,6 +118,10 @@ export function activate(context: vscode.ExtensionContext) {
   updateStatusBar(envStatusBar, environmentProvider);
   envStatusBar.show();
   context.subscriptions.push(envStatusBar);
+  context.subscriptions.push(environmentProvider.onDidRestoreActiveEnvironment(() => {
+    updateStatusBar(envStatusBar, environmentProvider);
+    void RequestPanel.currentPanel?.updateActiveEnv(environmentProvider.getActiveEnvironmentName());
+  }));
 
   function refreshWorkspaceScopedState(options: { reloadPanel?: boolean } = {}): void {
     environmentProvider.reloadFromStorage();
@@ -1205,6 +1209,16 @@ export function activate(context: vscode.ExtensionContext) {
           placeHolder: t('input.workspaceProfile.placeholder'),
           ignoreFocusOut: true,
           value: current === 'default' ? '' : current,
+          validateInput: (value) => {
+            const name = value.trim();
+            if (!name || existingProfiles.includes(name)) { return undefined; }
+            try {
+              StorageService.validateWorkspaceProfileName(name);
+              return undefined;
+            } catch (err: unknown) {
+              return err instanceof Error ? err.message : String(err);
+            }
+          },
         });
         const normalized = String(entered || '').trim();
         if (!normalized) { return; }

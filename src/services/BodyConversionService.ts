@@ -234,7 +234,7 @@ function decodeXmlEntities(text: string): string {
 }
 
 function parseAttributes(raw: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
+  const attrs: Record<string, string> = Object.create(null);
   const re = /([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
   let match: RegExpExecArray | null;
   while ((match = re.exec(raw))) {
@@ -269,7 +269,7 @@ export function parseXmlTree(xml: string): XmlNode {
 }
 
 function domElementToNode(el: Element): XmlNode {
-  const attributes: Record<string, string> = {};
+  const attributes: Record<string, string> = Object.create(null);
   for (let i = 0; i < el.attributes.length; i++) {
     const attr = el.attributes.item(i);
     if (attr) {
@@ -397,7 +397,8 @@ function parseXmlTreeManual(input: string): XmlNode {
       name,
       attributes,
       children,
-      text: children.length > 0 ? (trimmed ? text : '') : text,
+      // DOMParser는 이미 해석한 문자를 준다. 여기서도 한 번만 해석해 두 경로의 결과를 맞춘다.
+      text: decodeXmlEntities(children.length > 0 && !trimmed ? '' : text),
     };
   }
 
@@ -413,45 +414,37 @@ function parseXmlTreeManual(input: string): XmlNode {
 function xmlNodeToJson(node: XmlNode): unknown {
   const attrKeys = Object.keys(node.attributes);
   const hasAttrs = attrKeys.length > 0;
-  const childNames = node.children.map((c) => c.name);
   const hasChildren = node.children.length > 0;
   const trimmedText = node.text.trim();
   const hasText = trimmedText.length > 0;
 
   if (!hasAttrs && !hasChildren) {
-    return hasText ? decodeXmlEntities(node.text) : '';
+    return hasText ? node.text : '';
   }
 
-  const result: Record<string, unknown> = {};
+  // 이름이 toString·__proto__인 요소도 값으로 다루도록 객체 대신 Map에 모은다.
+  const result = new Map<string, unknown>();
   for (const key of attrKeys) {
-    result[`@${key}`] = node.attributes[key];
+    result.set(`@${key}`, node.attributes[key]);
   }
 
   if (hasChildren) {
-    const grouped: Record<string, unknown[]> = {};
+    const grouped = new Map<string, unknown[]>();
     for (const child of node.children) {
-      if (!grouped[child.name]) grouped[child.name] = [];
-      grouped[child.name].push(xmlNodeToJson(child));
+      const values = grouped.get(child.name) ?? [];
+      values.push(xmlNodeToJson(child));
+      grouped.set(child.name, values);
     }
-    for (const name of Object.keys(grouped)) {
-      result[name] = grouped[name].length === 1 ? grouped[name][0] : grouped[name];
+    for (const [name, values] of grouped) {
+      result.set(name, values.length === 1 ? values[0] : values);
     }
   }
 
   if (hasText) {
-    if (!hasChildren && !hasAttrs) {
-      return decodeXmlEntities(node.text);
-    }
-    if (!hasChildren && hasAttrs) {
-      result['#text'] = decodeXmlEntities(trimmedText);
-      return result;
-    }
-    if (hasChildren && hasText) {
-      result['#text'] = decodeXmlEntities(trimmedText);
-    }
+    result.set('#text', trimmedText);
   }
 
-  return result;
+  return Object.fromEntries(result);
 }
 
 export function xmlToJsonValue(xml: string): unknown {

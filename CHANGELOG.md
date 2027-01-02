@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased
+
+### Security and data protection
+
+- Mask protected values in Collection Runner test names and errors, in the panel and in exported reports.
+- Drop a custom `Host` header when a redirect leads to another server, and apply the response size limit to redirect bodies.
+- Rename IDs inside the HTML preview so a response cannot collide with elements of the panel.
+
+### Fixed
+
+**Requests and import**
+
+- Check unresolved variables only in the body type that is sent. Text left in another body type no longer blocks the request.
+- Copy as cURL and generated code now match what is sent: URL-only query parameters stay when a query API key is added, disabled parameters stay out, `GET` with a body keeps its method, and text left behind by the `none` body type is not included.
+- Import cURL commands with a password-only `-u :token`, PowerShell folder paths that end with a backslash, double-quoted values that end with `^`, and `-o` file names that start with `-`.
+- Import OpenAPI files with an empty `content`, avoid `//` when the server URL ends with a slash, and export or bulk-edit form values that contain a stray `%`.
+- Close a WebSocket when its tab becomes an HTTP request, connect to IPv6 addresses, and refuse to send before the handshake finishes.
+
+**Environments and scripts**
+
+- Scripts read the same value as `{{variable}}`: the last enabled row with that name. Disabled rows are never read, changed or removed.
+- Keep the active environment when its file is temporarily unreadable, and apply it again after the file is repaired.
+- Keep showing the response when the environment was deleted during the run, and stop reporting a conflict that did not happen after a script copies a protected value.
+- Return from Workspace variables to the active environment, and override path variables whose environment value is empty.
+- Open an empty field when overriding a path variable that holds a protected value, instead of filling in the mask text.
+
+**Panel**
+
+- Ask before closing a saved request whose edits were restored from an earlier session, and stop asking for untouched new tabs.
+- Keep a tab open when its save fails or its content changed while it was being saved.
+- Apply save and file picker results to the tab that started them, even after switching tabs.
+- Expand every level with **Expand** in the JSON tree. Very large responses expand 10,000 rows per click.
+- Keep each tab's own split height, keep a revealed value visible while typing, and keep the chosen response tab while a search is active.
+- Undo a body conversion right after choosing it, including form-data.
+- Ask before starting another collection while a run is in progress.
+- Keep folders intact when a folder and its own items are dragged together.
+- Keep XML tags with `>` inside attributes or a DOCTYPE intact, and decode entities once when converting XML to JSON.
+- Keep working when another window finishes a backup import at the same moment.
+
 ## 1.4.2
 
 ### Fixed

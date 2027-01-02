@@ -1,9 +1,10 @@
 // JSON 숫자의 원문 표기를 보존하는 파싱·직렬화. 64비트 ID처럼 double로 표현할 수 없는 값이
 // 표시·복사·비교에서 다른 숫자로 바뀌지 않게 한다. 응답 표시 전용이며 스크립트 실행 값은 바꾸지 않는다.
 
-const NUMBER_MARKER = '\uE000tessra-number:';
+// 응답이 표식과 같은 문자열을 담아도 숫자로 바뀌지 않도록 실행마다 예측할 수 없는 값을 섞는다.
+const NUMBER_MARKER = `\uE000tessra-number-${Math.random().toString(36).slice(2)}:`;
 const STRING_OR_NUMBER = /"[^"\\]*(?:\\[\s\S][^"\\]*)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
-const MARKED_NUMBER = /"\uE000tessra-number:(-?[0-9.eE+-]+)"/g;
+const MARKED_NUMBER = new RegExp(`"${NUMBER_MARKER}(-?[0-9.eE+-]+)"`, 'g');
 
 /** double로 바꾸면 표기가 달라지는 JSON 숫자의 원문. */
 export class JsonNumber {

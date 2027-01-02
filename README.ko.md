@@ -215,7 +215,7 @@ UTF-8 다중 바이트/chunk/BOM, CR/LF/CRLF, 빈 줄 이벤트 경계, 여러 `
 ### Scripts
 - Pre-request script
 - Test script
-- `pm.test`, `pm.expect` (`equal`, `eql`, `include`, `match`, `property`, `lengthOf`, `a/an`, `above/below`, `true/false/ok`), `pm.environment`
+- `pm.test`, `pm.expect` (`equal`, `eql`, `include`, `match`, `property`, `lengthOf`, `a/an`, `above/below`, `true/false/ok`), `pm.environment` (`{{variable}}`과 같이 이름이 같은 활성 변수 중 마지막 값을 읽고 씁니다)
 - `pm.response.responseTime`, `pm.response.responseSize`, `pm.response.headers.has(...)`, `pm.response.to.have.header(...)`, `pm.response.to.be.ok / success / redirect / clientError / serverError / error / json`, `pm.time.iso()`
 - SHA-256, HMAC-SHA256, Base64, UUID v4, Unix timestamp용 Script utilities
 - import로 들어온 스크립트는 요청 탭에서 명시적으로 신뢰 처리하기 전까지 비활성화 유지. 전송할 때 패널 안의 확인 창에서 신뢰 여부를 묻고 기본 선택은 취소

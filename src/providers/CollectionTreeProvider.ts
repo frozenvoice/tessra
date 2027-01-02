@@ -328,8 +328,14 @@ export class CollectionTreeProvider
     }
 
     // 드래그된 항목들 수집 후 원래 위치에서 제거
+    // 폴더와 그 안의 항목을 함께 골랐으면 폴더만 옮긴다. 항목을 따로 꺼내면 폴더 구조가 풀린다.
+    const roots = dragged.filter(({ collectionId, id }) => !dragged.some((other) => {
+      if (other.collectionId !== collectionId || other.id === id) { return false; }
+      const ancestor = this.findInItems(this.findUniqueCollection(collections, collectionId)!.items, other.id);
+      return ancestor !== undefined && this.itemContainsId(ancestor, id);
+    }));
     const draggedItems: CollectionItem[] = [];
-    for (const { collectionId, id } of dragged) {
+    for (const { collectionId, id } of roots) {
       const source = this.findUniqueCollection(collections, collectionId);
       const item = source && this.removeAndReturn(source.items, id);
       if (item) { draggedItems.push(item); }

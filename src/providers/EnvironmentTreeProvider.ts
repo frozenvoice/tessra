@@ -17,6 +17,10 @@ export class EnvironmentTreeProvider
 
   // Current active environment ID.
   private _activeEnvId: string | null;
+  private activeEnvRestorePending = false;
+  private _onDidRestoreActiveEnvironment = new vscode.EventEmitter<void>();
+  /** 읽을 수 없던 환경 파일이 복구되어 저장된 활성 환경을 다시 적용했다. */
+  readonly onDidRestoreActiveEnvironment = this._onDidRestoreActiveEnvironment.event;
 
   constructor(private storage: StorageService) {
     this._activeEnvId = null;
@@ -26,18 +30,24 @@ export class EnvironmentTreeProvider
   reloadFromStorage(): void {
     const savedId = this.storage.getActiveEnvironmentId();
     this._activeEnvId = savedId && this.storage.getEnvironment(savedId) ? savedId : null;
-    if (savedId !== this._activeEnvId) {
+    // 환경 파일을 읽을 수 없는 동안에는 선택을 지우지 않고, 파일이 복구되면 다시 적용한다.
+    this.activeEnvRestorePending = savedId !== this._activeEnvId && this.storage.isEnvironmentStoreUnreadable();
+    if (savedId !== this._activeEnvId && !this.activeEnvRestorePending) {
       this.storage.saveActiveEnvironmentId(this._activeEnvId);
     }
   }
 
   get activeEnvId(): string | null {
+    // 파일을 밖에서 고친 직후의 전송도 저장된 환경을 쓰도록 사용하는 시점에 다시 확인한다.
+    this.retryActiveEnvironment();
     return this._activeEnvId;
   }
 
   set activeEnvId(value: string | null) {
-    this._activeEnvId = value;
+    // 저장에 실패하면 화면과 전송도 이전 환경을 유지한다.
     this.storage.saveActiveEnvironmentId(value);
+    this._activeEnvId = value;
+    this.activeEnvRestorePending = false;
   }
 
   // Start drag by passing environment IDs.
@@ -81,7 +91,15 @@ export class EnvironmentTreeProvider
     this.refresh();
   }
 
+  /** 읽지 못한 환경 파일이 복구됐으면 저장된 선택을 다시 적용한다. */
+  private retryActiveEnvironment(): void {
+    if (!this.activeEnvRestorePending) { return; }
+    this.reloadFromStorage();
+    if (this._activeEnvId) { this._onDidRestoreActiveEnvironment.fire(); }
+  }
+
   refresh(): void {
+    this.retryActiveEnvironment();
     this._onDidChangeTreeData.fire();
   }
 

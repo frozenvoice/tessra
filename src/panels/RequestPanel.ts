@@ -79,6 +79,7 @@ export class RequestPanel {
   private openTabs: StoredTabState['tabs'] = [];
   private webviewReady = false;
   private pendingWebviewMessages: unknown[] = [];
+  private pendingEditorOpen: (() => Promise<void>) | null = null;
   private pendingFlushResolvers = new Map<string, (error?: Error) => void>();
   private pendingCollectionRun: { name: string; items: CollectionItem[] } | null = null;
   private lastCollectionRunnerOptions: NormalizedCollectionRunnerOptions = { ...DEFAULT_COLLECTION_RUNNER_OPTIONS };
@@ -353,6 +354,7 @@ export class RequestPanel {
 
   public async loadEnvironment(env: Environment, reveal = true) {
     if (!reveal && this.editingVariableScope !== env.id) { return; }
+    if (this.deferEditorOpen(reveal, () => this.loadEnvironment(env))) { return; }
     this.editingVariableScope = env.id;
     const sequence = ++this.editorLoadSequence;
     const data = await this.secretEditor.data(env.id, !reveal);
@@ -368,11 +370,26 @@ export class RequestPanel {
 
   public async loadWorkspaceVariables(reveal = true): Promise<void> {
     if (!reveal && this.editingVariableScope !== null) { return; }
+    if (this.deferEditorOpen(reveal, () => this.loadWorkspaceVariables())) { return; }
     this.editingVariableScope = null;
     const sequence = ++this.editorLoadSequence;
     const data = await this.secretEditor.data(null, !reveal);
     if (sequence !== this.editorLoadSequence) { return; }
     this.postMessage({ type: 'loadWorkspaceVariables', ...data, reveal });
+  }
+
+  /** 화면이 준비되면 활성 환경부터 보낸다. 그 전에 연 편집기는 활성 환경이 덮지 않도록 그 뒤에 연다. */
+  private deferEditorOpen(reveal: boolean, open: () => Promise<void>): boolean {
+    if (!reveal || this.webviewReady || this.isDisposed) { return false; }
+    this.pendingEditorOpen = open;
+    return true;
+  }
+
+  private async openPendingEditor(activeEnvironmentSent: Promise<void>): Promise<void> {
+    const open = this.pendingEditorOpen;
+    this.pendingEditorOpen = null;
+    await activeEnvironmentSent;
+    if (open) { await open(); }
   }
 
   private variablesChanged(environmentId: string | null): void {
@@ -452,6 +469,14 @@ export class RequestPanel {
       vscode.window.showInformationMessage(LocalizationService.t('info.noRequestsToRun'));
       return;
     }
+    // 설정 화면이 실행 화면을 대신하면 중지 버튼이 사라진다. 진행 중인 실행을 어떻게 할지 먼저 정한다.
+    if (this.collectionRunner.isRunning()) {
+      const generation = this.executionGeneration;
+      const stop = LocalizationService.t('action.stopRunAndContinue');
+      const choice = await vscode.window.showWarningMessage(LocalizationService.t('warn.collectionRunInProgress'), stop);
+      if (choice !== stop || this.isDisposed || generation !== this.executionGeneration) { return; }
+      this.collectionRunner.stop();
+    }
     this.pendingCollectionRun = { name, items };
     this.postMessage({
       type: MessageType.ConfigureCollectionRun,
@@ -494,7 +519,8 @@ export class RequestPanel {
         this.trackRestoredTabs(state);
       }
       this.pendingRestore = null;
-      this.updateActiveEnv(RequestPanel.environmentProvider.getActiveEnvironmentName());
+      void this.openPendingEditor(this.updateActiveEnv(RequestPanel.environmentProvider.getActiveEnvironmentName()))
+        .catch((error) => vscode.window.showErrorMessage(secretDiagnostic(error)));
       this.sendDefaultHeadersToWebview(false);
       this.flushPendingWebviewMessages();
       // 다시 만들어진 Webview는 패널을 처음 열 때의 배치로 시작한다.
@@ -552,10 +578,15 @@ export class RequestPanel {
           webSocketKeepAliveEnabled: message.webSocketKeepAliveEnabled === true,
           webSocketKeepAliveIntervalSeconds: message.webSocketKeepAliveIntervalSeconds ?? 30,
           webSocketKeepAliveMessage: message.webSocketKeepAliveMessage ?? 'ping',
+        }).catch((error: unknown) => {
+          // 결과를 보내지 않으면 저장 후 닫으려던 탭이 다른 탭을 저장할 때 편집과 함께 닫힌다.
+          if (canReply()) { this.postMessage({ type: MessageType.SaveRequestResult, tabId: message.tabId, saved: false }); }
+          throw error;
         });
         if (!canReply()) { break; }
         this.postMessage({
           type: MessageType.SaveRequestResult,
+          tabId: message.tabId,
           saved: !!result,
           requestId: result?.requestId,
           name: result?.name,
@@ -607,6 +638,13 @@ export class RequestPanel {
       case MessageType.OpenWorkspaceVariables:
         await this.loadWorkspaceVariables();
         break;
+      case MessageType.OpenActiveEnvironment: {
+        const activeId = RequestPanel.environmentProvider.activeEnvId;
+        const active = activeId ? RequestPanel.storage.getEnvironment(activeId) : undefined;
+        if (active) { await this.loadEnvironment(active); }
+        else { await vscode.commands.executeCommand('tessra.switchEnvironment'); }
+        break;
+      }
       case MessageType.SecretVariableAction:
         try { await this.secretEditor.action(message); }
         catch (error) {
@@ -694,6 +732,7 @@ export class RequestPanel {
           type: MessageType.PickFileResult,
           target: message.target,
           rowId: message.rowId,
+          tabId: message.tabId,
           filePath: selected?.[0]?.fsPath,
         });
         break;
@@ -805,10 +844,19 @@ export class RequestPanel {
 
   private saveEnvironmentChanges(context: ExecutionContext, before: KeyValue[], after: KeyValue[], redactor = new SecretRedactor([])): void {
     if (!this.isExecutionContextCurrent(context) || !context.environmentId) { return; }
-    const protectedKeys = new Set(RequestPanel.storage.getScopedVariables(RequestPanel.storage.getVariableScope(context.environmentId, context.profileName))
-      .filter((row) => row.secretRef || row.secretPendingRef).map((row) => row.key));
-    const sanitizedAfter = after.map((row) => protectedKeys.has(row.key) ? row : { ...row, value: redactor.preserveReferences(row.value) });
-    const result = RequestPanel.storage.applyEnvironmentVariableChanges(context.environmentId, before, sanitizedAfter);
+    if (!RequestPanel.storage.getEnvironment(context.environmentId)) {
+      // 실행 중 삭제된 환경이다. 저장할 곳이 없을 뿐이므로 이미 얻은 응답과 테스트 결과는 그대로 보여준다.
+      vscode.window.showWarningMessage(LocalizationService.t('warn.scriptEnvironmentMissing'));
+      return;
+    }
+    const current = RequestPanel.storage.getScopedVariables(RequestPanel.storage.getVariableScope(context.environmentId, context.profileName));
+    const protectedKeys = new Set(current.filter((row) => row.secretRef || row.secretPendingRef).map((row) => row.key));
+    const rowId = (row: KeyValue) => JSON.stringify([row.key, row.value]);
+    const storedRows = new Set(current.map(rowId));
+    // 앞 단계가 비밀값을 복사한 변수는 참조로 저장됐다. 비교 기준도 같은 형태로 바꿔야 충돌로 오인하지 않는다.
+    const toStored = (row: KeyValue): KeyValue => protectedKeys.has(row.key) || storedRows.has(rowId(row))
+      ? row : { ...row, value: redactor.preserveReferences(row.value) };
+    const result = RequestPanel.storage.applyEnvironmentVariableChanges(context.environmentId, before.map(toStored), after.map(toStored));
     if (result.conflicts.length > 0) {
       vscode.window.showWarningMessage(LocalizationService.t('warn.environmentVariableConflict', {
         keys: result.conflicts.join(', '),
@@ -831,6 +879,7 @@ export class RequestPanel {
     this.webSocketManager.disconnectAll();
     this.pendingCollectionRun = null;
     this.pendingWebviewMessages = [];
+    this.pendingEditorOpen = null;
     for (const finish of this.pendingFlushResolvers.values()) {
       finish(new Error(LocalizationService.t('error.tabStateFlushFailed')));
     }

@@ -343,15 +343,14 @@ export class CodegenService {
 
   private static prepareRequest(request: CodegenRequest) {
     const headers = request.headers.filter((header) => header.enabled !== false && header.key).map((header) => ({ ...header }));
-    const params = request.params
-      .filter((param) => param.enabled !== false && param.key)
-      .map((param) => ({ ...param }));
+    // 실제 전송과 같은 순서다. 끈 행도 남겨 URL의 같은 쿼리를 함께 빼고, 인증은 모은 쿼리에 더한다.
+    const params = coalesceQueryParams(request.url, request.params);
     const formData = request.formData.filter((field) => field.enabled !== false && field.key).map((field) => ({ ...field }));
     AuthService.applyAuth(request.auth, headers, params, []);
 
     return {
       method: request.method,
-      url: buildUrl(request.url, coalesceQueryParams(request.url, params)),
+      url: buildUrl(request.url, params),
       headers,
       body: request.body ?? '',
       bodyType: request.bodyType,

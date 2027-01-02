@@ -214,7 +214,7 @@ Limits remain active: 256 KiB per line/event, 512 KiB pending parser data, 500 r
 ### Scripts
 - Pre-request scripts
 - Test scripts
-- `pm.test`, `pm.expect` (`equal`, `eql`, `include`, `match`, `property`, `lengthOf`, `a/an`, `above/below`, `true/false/ok`), `pm.environment`
+- `pm.test`, `pm.expect` (`equal`, `eql`, `include`, `match`, `property`, `lengthOf`, `a/an`, `above/below`, `true/false/ok`), `pm.environment` (reads and writes the last enabled variable with that name, the same one `{{variable}}` uses)
 - `pm.response.responseTime`, `pm.response.responseSize`, `pm.response.headers.has(...)`, `pm.response.to.have.header(...)`, `pm.response.to.be.ok / success / redirect / clientError / serverError / error / json`, `pm.time.iso()`
 - Script utilities for SHA-256, HMAC-SHA256, Base64, UUID v4, and Unix timestamps
 - Imported scripts stay disabled until you explicitly trust them in the request tab. Sending asks for trust in a panel dialog that defaults to Cancel

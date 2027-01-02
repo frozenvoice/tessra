@@ -61,7 +61,7 @@ describe('실행 컨텍스트와 저장소 통합', () => {
       storageProfileName: string; executionGeneration: number; isDisposed: boolean;
       sendActiveVarsToWebview(): void; captureExecutionContext(): ExecutionContext;
       isExecutionContextCurrent(context: ExecutionContext): boolean;
-      saveEnvironmentChanges(context: ExecutionContext, before: KeyValue[], after: KeyValue[]): void;
+      saveEnvironmentChanges: RequestExecutorHost['saveEnvironmentChanges'];
       saveToHistory: RequestExecutorHost['saveToHistory']; refreshHistory(): void; invalidateExecutions(): void;
       requestExecutor: typeof executor; collectionRunner: { reset(): void }; webSocketManager: { disconnectAll(): void };
       pendingFlushResolvers: Map<string, (error?: Error) => void>;
@@ -74,7 +74,7 @@ describe('실행 컨텍스트와 저장소 통합', () => {
       postMessage: message => posted.push(message as { type?: string }),
       getActiveVariables: () => storage.getEnvironment(envId)?.variables ?? [], getDefaultHeaders: () => [],
       getAllowInsecureCertificates: () => false, getScriptTimeoutMs: () => 100,
-      saveEnvironmentChanges: (context, before, after) => panel.saveEnvironmentChanges(context, before, after),
+      saveEnvironmentChanges: (context, before, after, redactor) => panel.saveEnvironmentChanges(context, before, after, redactor),
       saveToHistory: (request, response, timing, context) => {
         if (panel.isExecutionContextCurrent(context)) { panel.saveToHistory(request, response, timing, context); }
       }, refreshHistory: () => panel.refreshHistory(),
@@ -163,6 +163,48 @@ describe('실행 컨텍스트와 저장소 통합', () => {
     assert.strictEqual(writes, writesBeforeResponse);
     assert.deepStrictEqual(storage.getEnvironment('a')?.variables, [kv('value', 'user'), kv('keep', 'user')]);
     assert.strictEqual(warnings.length, 1);
+  });
+
+  it('꺼 둔 행과 같은 이름의 변수를 스크립트가 바꿔도 꺼 둔 행은 그대로다', async () => {
+    const off = { ...kv('value', 'off'), enabled: false };
+    storage.updateEnvironmentVars('a', [off, kv('value', 'first'), kv('value', 'last')]);
+    const pending = send({ scripts: { preRequest: '', test: 'pm.environment.set("value", pm.environment.get("value") + "!");' } });
+    await waitForSend(); resolveResponse(okResponse); await pending;
+    assert.deepStrictEqual(storage.getEnvironment('a')?.variables, [off, kv('value', 'first'), kv('value', 'last!')]);
+    assert.deepStrictEqual(warnings, []);
+  });
+
+  it('같은 이름의 활성 행이 줄어든 결과를 그대로 저장해 다음 변경이 충돌하지 않는다', () => {
+    const context = host.captureExecutionContext();
+    const rows = [kv('value', 'A'), kv('keep', 'old'), kv('value', 'A')];
+    storage.updateEnvironmentVars('a', rows);
+    host.saveEnvironmentChanges(context, rows, [kv('keep', 'old'), kv('value', 'C')]);
+    assert.deepStrictEqual(storage.getEnvironment('a')?.variables, [kv('keep', 'old'), kv('value', 'C')]);
+    host.saveEnvironmentChanges(context, [kv('keep', 'old'), kv('value', 'C')], [kv('keep', 'old'), kv('value', 'D')]);
+    assert.deepStrictEqual(storage.getEnvironment('a')?.variables, [kv('keep', 'old'), kv('value', 'D')]);
+    assert.deepStrictEqual(warnings, []);
+  });
+
+  it('실행 중 환경이 삭제돼도 응답과 테스트 결과를 표시하고 저장하지 못했다고만 알린다', async () => {
+    const pending = send({ scripts: { preRequest: '', test: 'pm.environment.set("value", "late"); pm.test("ok", () => {});' } });
+    await waitForSend(); storage.saveEnvironments([{ id: 'b', name: 'B', variables: [] }]);
+    resolveResponse(okResponse); await pending;
+    assert.strictEqual(posted.filter(message => message.type === MessageType.ReceiveResponse).length, 1);
+    assert.strictEqual(posted.filter(message => message.type === MessageType.ResponseError).length, 0);
+    assert.strictEqual(warnings.length, 1);
+    assert.match(warnings[0], /removed or cannot be read/);
+  });
+
+  it('앞 단계가 복사한 비밀값을 참조로 저장한 뒤 다시 바꿔도 충돌로 보지 않는다', () => {
+    const redactor = { preserveReferences: (value: string) => value.replace('synthetic-secret', '{{token}}') } as never;
+    const context = host.captureExecutionContext();
+    const start = [kv('value', 'A'), kv('keep', 'old')];
+    const copied = [kv('value', 'synthetic-secret'), kv('keep', 'old')];
+    host.saveEnvironmentChanges(context, start, copied, redactor);
+    assert.strictEqual(storage.getEnvironment('a')?.variables[0].value, '{{token}}');
+    host.saveEnvironmentChanges(context, copied, [kv('value', 'done'), kv('keep', 'old')], redactor);
+    assert.deepStrictEqual(storage.getEnvironment('a')?.variables, [kv('value', 'done'), kv('keep', 'old')]);
+    assert.deepStrictEqual(warnings, []);
   });
 
   it('프로필 전환 뒤 늦은 응답은 새 환경·히스토리·화면을 바꾸지 않는다', async () => {

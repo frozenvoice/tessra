@@ -237,6 +237,19 @@ export function createScriptableRequest(input: {
   };
 }
 
+/** 선택한 타입으로 실제 전송되는 Body 입력만 남긴다. 숨은 입력의 값은 보존하되 전송 판정에 쓰지 않는다. */
+export function getActiveBodyInputs(
+  bodyType: RequestBodyType,
+  inputs: { body?: string; formData?: FormDataField[]; binaryFilePath?: string }
+): { body: string; formData: FormDataField[]; binaryFilePath: string } {
+  const usesText = bodyType !== 'none' && bodyType !== 'formdata' && bodyType !== 'binary';
+  return {
+    body: usesText ? inputs.body ?? '' : '',
+    formData: bodyType === 'formdata' ? inputs.formData ?? [] : [],
+    binaryFilePath: bodyType === 'binary' ? inputs.binaryFilePath ?? '' : '',
+  };
+}
+
 export function findPayloadUnresolvedVariables(
   formData: FormDataField[],
   binaryFilePath: string,
