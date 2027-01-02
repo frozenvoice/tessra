@@ -7,6 +7,14 @@
 - Generate Java code for file and binary uploads that compiles on Java 8. `PATCH` and `GET` with a body still need Java 11 or later.
 - Show the environment and default header editors above the start screen when no request tab is open.
 - On macOS and Linux, keep another window's history lock when the system clock moves back during a save.
+- Keep the URL row, Send and the request editor on screen when the environment or default header list is long. The list scrolls inside its own area, and its close and add buttons stay visible.
+- Give the URL its own line in narrow panels, with Send below it.
+- Show the Tessra mark in the `No environment` warning on light themes.
+
+### Changed
+
+- Show a text label on the button that switches vertical tabs to horizontal tabs.
+- Place the source and Override button of a path variable next to its value.
 
 ## 1.4.1
 

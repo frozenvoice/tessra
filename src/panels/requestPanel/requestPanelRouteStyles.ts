@@ -96,6 +96,9 @@ body{padding:0}
 /* 새 탭: 마지막 탭 바로 아래 한 줄. 이름은 버튼이 이미 갖고 있는 번역문을 그대로 보여 준다 */
 [data-tab-layout="vertical"] .add-tab{position:sticky;bottom:32px;right:auto;z-index:4;flex:none;align-self:stretch;width:auto;justify-content:flex-start;text-align:left}
 [data-tab-layout="vertical"] .add-tab::after{content:attr(aria-label);font-size:13px}
+[data-tab-layout="vertical"] .tabs-layout-btn{gap:8px}
+[data-tab-layout="vertical"] .tabs-layout-btn::before{flex:none}
+[data-tab-layout="vertical"] .tabs-layout-btn::after{content:attr(aria-label);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 [data-tab-layout="vertical"] .tabs-layout-btn{position:sticky;bottom:0;right:auto;z-index:4;margin:auto 0 0;width:auto;height:32px;justify-content:flex-start}
 /* 가장 긴 OPTIONS만 자간을 조금 좁혀 이름 열을 한 선에 맞춘다 */
 [data-tab-layout="vertical"] .req-tab .method-badge{flex:none;min-width:44px;justify-content:flex-start}
@@ -229,7 +232,7 @@ select option{background:var(--vscode-dropdown-background);color:var(--vscode-dr
 .add-tab:hover{color:var(--n-ink);background:var(--plate-hover)}
 .add-tab:focus-visible{outline-offset:-3px}
 
-.status-strip{padding:6px 8px 2px;border:0;background:var(--line);min-height:0;
+.status-strip{flex:none;padding:6px 8px 2px;border:0;background:var(--line);min-height:0;
   --strip-env-fg:var(--on);--strip-info:var(--on-2);--strip-info-num:var(--on);--strip-active-cue:var(--on);--strip-warn:var(--warn)}
 /* 바깥 여백은 제품과 같은 8px(좁은 폭 컨테이너 쿼리 기준이 어긋나지 않게), 12px 정렬선은 안쪽 4px로 맞춘다 */
 .status-strip-line{min-height:20px;margin:0 4px;gap:8px}
@@ -246,7 +249,7 @@ select option{background:var(--vscode-dropdown-background);color:var(--vscode-dr
 .status-strip-cue{opacity:1;font-size:10px;width:10px}
 /* 위험 신호만 면 위에서 중립 상자로 분리해 어떤 메서드 색에서도 같은 색으로 읽힌다 */
 .status-strip-seg.is-warn,.status-strip-seg.is-off,.status-strip-seg.warning{--vscode-focusBorder:var(--n-focus);background:var(--bg);color:var(--warn);font-weight:600}
-.status-strip-seg:is(.is-warn,.is-off,.warning) :is(.status-strip-num,.status-strip-cue,.status-strip-label){color:var(--warn)}
+.status-strip-seg:is(.is-warn,.is-off,.warning) :is(.status-strip-num,.status-strip-cue,.status-strip-label,.tessra-mark){color:var(--warn)}
 .status-strip-seg:is(.is-warn,.is-off,.warning).clickable:hover{background:var(--warn-hover);color:var(--warn)}
 .status-strip-seg.is-muted,.status-strip-seg.muted{opacity:1;color:var(--on-2)}
 .status-strip-toggle{width:28px;height:20px;min-height:20px;font-size:16px;color:var(--on);border-radius:var(--r)}
@@ -299,10 +302,12 @@ select option{background:var(--vscode-dropdown-background);color:var(--vscode-dr
 .path-variables-head{flex:0 0 109px;min-height:28px;margin:0;padding-left:11px;box-sizing:border-box}
 .path-variables-title{font-size:12px;font-weight:400;letter-spacing:0;color:var(--on-2)}
 .path-variables-rows{flex:1 1 auto;min-width:0;gap:4px}
-.path-var-row{grid-template:auto/fit-content(40%) minmax(0,1fr) auto auto;grid-template-areas:"key value meta action";gap:0 14px;min-height:28px}
+/* 출처와 버튼은 값 바로 뒤에 붙인다. 값이 길면 남은 폭까지 늘어난다 */
+.path-var-row{grid-template:auto/fit-content(40%) minmax(0,max-content) auto auto;grid-template-areas:"key value meta action";justify-content:start;gap:0 14px;min-height:28px}
+.path-var-row:where([data-mode="request"]){grid-template-columns:fit-content(40%) minmax(0,420px) auto auto}
 .path-var-key{grid-area:key}.path-var-value-wrap{grid-area:value}.path-var-meta{grid-area:meta}.path-var-action,.path-var-action-spacer{grid-area:action}
-.path-var-key{color:var(--on);font-size:13px}
-.path-var-readonly{padding:0;height:26px;font-size:13px;color:var(--on);opacity:1}
+.path-var-key{color:var(--on-2);font-size:13px}
+.path-var-readonly{display:block;padding:0;height:26px;line-height:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;color:var(--on);opacity:1}
 .path-var-input{height:26px;padding:0 8px;border:0;border-radius:var(--r);background:var(--field);font-size:13px}
 .path-var-input:focus{background:var(--bg);outline:2px solid var(--n-focus);outline-offset:-2px}
 .path-var-meta,.path-var-env-hint{font-size:12px;color:var(--on-2)}
@@ -312,6 +317,12 @@ select option{background:var(--vscode-dropdown-background);color:var(--vscode-dr
 #mainContent{display:contents}
 .split,#emptyPlaceholder,#mainContent>.empty-state{order:2}
 .env-editor{order:1;padding:0;border:0;border-bottom:1px solid var(--hair);background:var(--bg)}
+/* 행이 많아도 URL 줄과 편집 칸을 밀어내지 않는다. 제목과 추가 버튼은 남고 행만 스크롤된다.
+   환경과 기본 헤더를 함께 열면 편집 칸의 최소 높이를 남기고 둘이 나눠 줄어든다 */
+.env-editor:not(.hidden){display:flex;flex-direction:column;flex:0 1 auto;max-height:min(48vh,420px);min-height:0;overflow:hidden}
+.env-editor-title{flex:none}
+.env-editor-body,#defaultHeaderRows{flex:0 1 auto;min-height:0;overflow:hidden auto;overscroll-behavior:contain}
+.split{min-height:min(160px,25vh)}
 .env-editor.linked-focus-active{outline:2px solid var(--n-focus);outline-offset:-2px}
 .env-editor-title{min-height:32px;margin:0;padding:0 var(--gx);gap:8px;background:var(--band);font-size:13px;color:var(--n-ink)}
 .env-editor-name,.env-editor-name.muted{font-size:13px;font-weight:600;color:var(--n-ink)}
@@ -321,10 +332,12 @@ select option{background:var(--vscode-dropdown-background);color:var(--vscode-dr
 .env-editor-title :is(.rm,.btn-s):hover{background:var(--n-hover)}
 .env-autosave-indicator{color:var(--n-ink)}
 .env-dirty-dot{background:var(--warn)}
-.env-editor-body{padding:8px var(--gx) 12px}
+/* 아래 2px은 서랍을 강조하는 테두리 자리다 */
+.env-editor-body{margin-bottom:2px;padding:8px var(--gx) 0;scroll-padding-bottom:42px}
+.env-editor-actions{position:sticky;bottom:0;z-index:1;padding:6px 0 10px;background:var(--bg)}
 .env-editor-body>p{margin:0 0 6px}
 #defaultHeaderRows{padding:6px var(--gx) 0}
-#addDefaultHeaderBtn{margin:6px var(--gx) 12px 4px}
+#addDefaultHeaderBtn{flex:none;align-self:flex-start;margin:6px var(--gx) 12px 4px}
 
 /* ───────── 4. 선로 ───────── */
 /* 선 4px, 틈 4px. 왼쪽은 출발 색 선이고, 오른쪽은 도착판이 생기면 틈까지 내려가(8px) 판과 한 덩어리가 된다.
@@ -384,11 +397,11 @@ select option{background:var(--vscode-dropdown-background);color:var(--vscode-dr
 .env-variable-actions .ghost-btn{min-height:22px;padding:0 8px;margin-left:4px}
 .secret-state{font-size:12px;color:var(--muted);padding:0 6px}
 .kv-actions{gap:4px;margin:6px 0 0 -8px}
-.add-btn,.kv-actions .ghost-btn,.env-editor-body>.ghost-btn{min-height:26px;margin:0;padding:0 8px;border:0;border-radius:var(--r);font-size:13px;line-height:26px;color:var(--n-fg);background:transparent}
+.add-btn,.kv-actions .ghost-btn,.env-editor-actions>.ghost-btn{min-height:26px;margin:0;padding:0 8px;border:0;border-radius:var(--r);font-size:13px;line-height:26px;color:var(--n-fg);background:transparent}
 .add-btn{font-weight:600}
-.kv-actions .ghost-btn,.env-editor-body>.ghost-btn{color:var(--muted)}
-.add-btn:hover,.kv-actions .ghost-btn:hover,.env-editor-body>.ghost-btn:hover{color:var(--n-ink);background:var(--n-hover);text-decoration:none}
-.env-editor-body>.add-btn{margin:6px 0 0 -8px}
+.kv-actions .ghost-btn,.env-editor-actions>.ghost-btn{color:var(--muted)}
+.add-btn:hover,.kv-actions .ghost-btn:hover,.env-editor-actions>.ghost-btn:hover{color:var(--n-ink);background:var(--n-hover);text-decoration:none}
+.env-editor-actions>.add-btn{margin-left:-8px}
 .bulk-editor{margin:8px 0 0;padding:0;border:0;border-radius:0;background:transparent;gap:6px}
 .bulk-editor-label{opacity:1;color:var(--muted);font-weight:400}
 .bulk-editor-input{border-radius:var(--r);border:1px solid var(--vscode-input-border,var(--hair-strong));background:transparent}
@@ -753,6 +766,8 @@ body.vscode-high-contrast-light :is(.actions-more-menu .res-action-btn:is(:hover
 :where(html.w-max-460) .status-strip-segments{gap:0;margin-left:-4px}
 :where(html.w-max-460) .status-strip-seg,:where(html.w-max-460) .status-strip-seg.is-env,:where(html.w-max-460) .status-strip-seg.is-warn{padding:0 4px}
 :where(html.w-max-460) .url-bar{gap:6px;padding-bottom:8px}
+/* 한 줄에 두면 주소가 열댓 글자만 남는다. 첫 줄은 주소, 둘째 줄은 전송 버튼이 쓴다 */
+:where(html.w-max-460) .url-primary-group{flex:1 0 100%}
 :where(html.w-max-460) .path-variables{margin-top:-3px}
 /* 값을 넣을 자리가 먼저다: 출처는 둘째 줄로 내린다 */
 :where(html.w-max-460) .path-var-row{grid-template:auto auto/fit-content(40%) minmax(0,1fr) auto;grid-template-areas:"key value action" ". meta meta";gap:0 10px}

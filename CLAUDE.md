@@ -195,7 +195,7 @@ Tessra는 VS Code 안에서 동작하는 local-first API 클라이언트다.
 
 ## 품질 기준
 - 요청 패널 UI는 탭, 주요 액션, 행 삭제 버튼, 응답 액션 메뉴의 키보드 접근성과 포커스 표시를 유지한다
-- 수동 E2E 검증 범위는 `docs/manual-e2e-checklist.md` 기준으로 관리한다 (릴리스 전 최신 버전 Smoke 섹션 포함). stable UI E2E는 `npm run test:e2e` 기준 **45개 / 36파일**이며 요청 탭 배치, Collection Runner·보고서, WebSocket, 환경·헤더·Auth·Scripts·Settings·Path Variables, 좁은 패널 geometry, Body scroll ownership, 응답 키보드 탐색, 초안·탭 복제·timer 보존, 스크립트 신뢰 대화상자·입력 포커스 유지, 실행 환경·프로필 격리, HTML·이미지 Preview, History 연속 완료·핀·필터·삭제, multipart, 응답 charset·경고, 전체 네트워크 deadline을 포함한다. 수동 전체 CI는 `test:e2e:ui-regressions`(#18/#19/#20) critical UI regression contracts를 전체 suite 전에 별도 step으로 실행한다.
+- 수동 E2E 검증 범위는 `docs/manual-e2e-checklist.md` 기준으로 관리한다 (릴리스 전 최신 버전 Smoke 섹션 포함). stable UI E2E는 `npm run test:e2e` 기준 **46개 / 36파일**이며 요청 탭 배치, Collection Runner·보고서, WebSocket, 환경·헤더·Auth·Scripts·Settings·Path Variables, 좁은 패널 geometry, Body scroll ownership, 응답 키보드 탐색, 초안·탭 복제·timer 보존, 스크립트 신뢰 대화상자·입력 포커스 유지, 실행 환경·프로필 격리, HTML·이미지 Preview, History 연속 완료·핀·필터·삭제, multipart, 응답 charset·경고, 전체 네트워크 deadline을 포함한다. 수동 전체 CI는 `test:e2e:ui-regressions`(#18/#19/#20) critical UI regression contracts를 전체 suite 전에 별도 step으로 실행한다.
 - UI 품질 원칙: DOM visible만으로 layout PASS 금지, popup/menu viewport geometry 검증, variable warning은 occurrence resolution 기준, scrollable editor는 scroll owner 수 + wheel interaction 검증, Request Panel layout은 narrow-width/short-height BrowserWindow에서 검증.
 - 노선(Route Line) 계약: 색면은 출발·도착 두 곳만. pill wall / soft-card / Send success-green / 테마 프리셋 재도입 금지
 

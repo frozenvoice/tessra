@@ -186,21 +186,21 @@ One family for chrome and one mono family for URL, bodies, headers and code.
 
 1. **Request tabs**: open requests. Vertical list on the left by default, horizontal row on top by choice.
 2. **Departure surface**: status strip, then Method · URL · Send. Path Variables sit on the same surface under the URL.
-3. **Drawers**: environment and default headers open below the departure surface on a neutral background.
+3. **Drawers**: environment and default headers open below the departure surface on a neutral background. Each takes at most 48% of the height (420px). Only the rows scroll, and the title and add buttons stay visible. With both open they shrink so the request editor keeps its space.
 4. **Request editor**: Params / Headers / Body / Auth / Scripts / Settings.
 5. **Rail**: request/response split with a persisted, user-adjustable ratio.
 6. **Arrival surface**: status · time · size · type · resolved URL · timestamps, with Pin, Compare and overflow.
 7. **Response tabs, toolbar and body**.
 
 ### Request tab layout
-- `tessra.requestTabLayout` stores `vertical` (default) or `horizontal`. The button at the end of the tab list changes the same value.
+- `tessra.requestTabLayout` stores `vertical` (default) or `horizontal`. The button at the end of the tab list changes the same value. It shows its label in the vertical list and only an icon in the horizontal row.
 - Below 680px of Webview width, tabs show in a row whatever the saved value is. The saved value does not change.
 - The active tab touches the departure surface with no gap or divider in both layouts.
 - The active tab and its close button stay visible with any number of tabs. Selecting a tab that is already visible must not move the list.
 - Changing the layout never recreates editors. Focus, undo and IME composition survive.
 
 ### Width steps
-The space left beside the tab list decides the steps, not the window. `syncPanelWidthClasses()` sets `w-max-460`, `576`, `640`, `859`, `900` and `999` on `<html>`, and on the runner overlay for its own width. Hints shrink first, then secondary labels. Method, URL, Send, response search and the active editor stay usable.
+The space left beside the tab list decides the steps, not the window. `syncPanelWidthClasses()` sets `w-max-460`, `576`, `640`, `859`, `900` and `999` on `<html>`, and on the runner overlay for its own width. Hints shrink first, then secondary labels. At `w-max-460` the URL takes the first line and Send the second. Method, URL, Send, response search and the active editor stay usable.
 
 ### Edges
 VS Code adds 20px side padding to the Webview body. The panel removes it so both surfaces reach the edge. Content aligns to a 12px inset.

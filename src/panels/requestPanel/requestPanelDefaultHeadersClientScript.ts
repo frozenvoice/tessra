@@ -26,7 +26,7 @@ function revealDefaultHeadersEditor() {
   defaultHeadersEditor.classList.remove('linked-focus-active');
   if (typeof defaultHeadersEditor.scrollIntoView === 'function') {
     try {
-      defaultHeadersEditor.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      defaultHeadersEditor.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
     } catch (_) {
       defaultHeadersEditor.scrollIntoView();
     }
@@ -54,6 +54,7 @@ const defaultHeaderRows = document.getElementById('defaultHeaderRows');
 document.getElementById('addDefaultHeaderBtn').addEventListener('click', () => {
   addKvRow(defaultHeaderRows);
   defaultHeaderRows?.querySelectorAll('.kv-row').forEach(syncKvRowSensitivity);
+  defaultHeaderRows?.lastElementChild?.scrollIntoView?.({ block: 'nearest' });
 });
 document.getElementById('defaultHeadersCloseBtn').addEventListener('click', () => {
   hideDefaultHeadersEditor();
