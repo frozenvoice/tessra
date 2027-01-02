@@ -363,8 +363,13 @@ function syncRunnerLiveStatus() {
   runnerOverlay.querySelector('.runner-live-status')?.classList.toggle('is-empty', !copy?.textContent);
 }
 
+/** 실행 화면이 설정 화면으로 바뀌었거나 닫혔으면 이전 실행의 늦은 진행 상황을 그리지 않는다. */
+function isRunnerProgressVisible() {
+  return !!(runnerOverlay && runnerOverlay.querySelector('.js-runner-list'));
+}
+
 function updateRunnerStatus(msg) {
-  if (!runnerOverlay) return;
+  if (!isRunnerProgressVisible()) return;
   runnerStatusState = msg;
   var titleEl = runnerOverlay.querySelector('.js-runner-live-title');
   var copyEl = runnerOverlay.querySelector('.js-runner-live-copy');
@@ -400,7 +405,7 @@ function updateRunnerStatus(msg) {
 }
 
 function updateRunnerRow(msg) {
-  if (!runnerOverlay) return;
+  if (!isRunnerProgressVisible()) return;
   var list = runnerOverlay.querySelector('.js-runner-list');
   var isPassed = msg.requestFailed !== true && !msg.error;
   var cls = isPassed ? 'pass' : 'fail';
@@ -413,7 +418,8 @@ function updateRunnerRow(msg) {
     ? '<span class="rr-tests ' + (failedTestsCount > 0 ? 'fail' : 'pass') + '" data-testid="runner-row-tests">' + escapeHtml(passedTestsCount + '/' + tests.length) + '</span>'
     : '';
   var row = document.createElement('div');
-  row.className = 'runner-row method-' + msg.method + ' ' + cls;
+  var method = normalizeHttpMethod(msg.method);
+  row.className = 'runner-row method-' + method + ' ' + cls;
   row.tabIndex = 0;
   row.setAttribute('role', 'button');
   row.setAttribute('aria-expanded', 'false');
@@ -421,7 +427,7 @@ function updateRunnerRow(msg) {
   row.dataset.requestIndex = msg.requestIndex;
   row.innerHTML =
     '<span class="rr-idx">' + (msg.index + 1) + '</span>' +
-    '<span class="method-badge method-' + msg.method + '">' + msg.method + '</span>' +
+    '<span class="method-badge method-' + method + '">' + method + '</span>' +
     '<span class="rr-name">' + escapeHtml(tf('webview.runRowName', { iteration: msg.iteration || 1, name: msg.name })) + '</span>' +
     testsBadgeHtml +
     '<span class="rr-status">' + statusStr + '</span>' +
@@ -453,7 +459,7 @@ function updateRunnerRow(msg) {
 }
 
 function finishRunner(msg) {
-  if (!runnerOverlay) return;
+  if (!isRunnerProgressVisible()) return;
   
   var spinner = runnerOverlay.querySelector('.js-runner-spinner');
   if (spinner) spinner.remove();

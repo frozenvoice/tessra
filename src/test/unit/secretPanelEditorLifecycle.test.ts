@@ -64,7 +64,7 @@ describe('RequestPanel secret editor async lifecycle', () => {
     } as unknown as EnvironmentTreeProvider;
     panel = Object.assign(Object.create(Panel.prototype), {
       editingVariableScope: undefined, editorLoadSequence: 0,
-      executionGeneration: 0, isDisposed: false, storageProfileName: 'fixture',
+      executionGeneration: 0, isDisposed: false, webviewReady: true, storageProfileName: 'fixture',
       pendingFlushResolvers: new Map(), pendingWebviewMessages: [],
       requestExecutor: { cancelAll() {} }, collectionRunner: { reset() {} }, webSocketManager: { disconnectAll() {} },
       secretEditor: {
@@ -93,6 +93,22 @@ describe('RequestPanel secret editor async lifecycle', () => {
   }
 
   async function settle() { for (let index = 0; index < 8; index++) { await Promise.resolve(); } }
+
+  it('화면이 준비되기 전에 연 편집기는 활성 환경을 보낸 뒤 열려 덮이지 않는다', async () => {
+    const early = Object.assign(panel, { webviewReady: false }) as unknown as EditorLifecyclePanel & {
+      webviewReady: boolean; openPendingEditor(sent: Promise<void>): Promise<void>; };
+    await early.loadEnvironment(environment('b'));
+    assert.strictEqual(calls.length, 0);
+    early.webviewReady = true;
+    const opened = early.openPendingEditor(early.updateActiveEnv('A'));
+    release(0, 'scope-a');
+    await settle();
+    assert.strictEqual(calls[1].environmentId, 'b');
+    release(1, 'scope-b');
+    await opened;
+    assert.strictEqual(posted.filter((message) => message.scopeToken).at(-1).scopeToken, 'scope-b');
+    assert.strictEqual(panel.editingVariableScope, 'b');
+  });
 
   it('A의 느린 키체인 metadata가 빠르게 끝난 B의 active environment를 덮어쓰지 않는다', async () => {
     const first = panel.updateActiveEnv('A');

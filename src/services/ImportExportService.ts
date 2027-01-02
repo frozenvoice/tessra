@@ -12,7 +12,7 @@ import {
 } from '../models/types';
 import { buildUrl, coalesceQueryParams } from '../panels/requestPanel/requestUtils';
 import { importSecretVariables, isSecretId } from './secretVariables';
-import { encodeQueryComponent, serializeQuery, splitUrlParts } from './urlQuery';
+import { encodeQueryComponent, parseQueryString, serializeQuery, splitUrlParts } from './urlQuery';
 import { YamlParserService } from './YamlParserService';
 
 type PostmanValue = Record<string, unknown>;
@@ -237,7 +237,8 @@ export class ImportExportService {
     if (Array.isArray(document.servers)) {
       for (const serverValue of document.servers) {
         const server = this.asObject(serverValue);
-        const resolved = this.resolveOpenApiServerUrl(server);
+        // 경로가 항상 /로 시작하므로 끝의 /를 남기면 //가 된다.
+        const resolved = this.resolveOpenApiServerUrl(server).replace(/\/+$/, '');
         if (resolved) { return resolved; }
       }
     }
@@ -249,7 +250,7 @@ export class ImportExportService {
       : [];
     const scheme = schemes[0] || 'https';
     const basePath = typeof document.basePath === 'string' ? document.basePath.trim() : '';
-    return `${scheme}://${host}${basePath}`;
+    return `${scheme}://${host}${basePath}`.replace(/\/+$/, '');
   }
 
   private static resolveOpenApiServerUrl(server: PostmanValue | null): string {
@@ -380,6 +381,8 @@ export class ImportExportService {
       const content = this.asObject(requestBody.content);
       if (content) {
         const mediaType = this.pickOpenApiMediaType(Object.keys(content));
+        // `content: {}`는 본문 형식을 정하지 않은 문서다. 가져오기 전체를 멈추지 않고 본문만 비운다.
+        if (!mediaType) { return { body: '', bodyType: 'none', formData: [] }; }
         const media = this.asObject(this.resolveMaybeRef(document, content[mediaType]));
         const schema = this.asObject(this.resolveMaybeRef(document, media?.schema));
         const example = this.readMediaTypeExample(document, media, schema);
@@ -424,7 +427,7 @@ export class ImportExportService {
     return { body: '', bodyType: 'none', formData: [] };
   }
 
-  private static pickOpenApiMediaType(mediaTypes: string[]): string {
+  private static pickOpenApiMediaType(mediaTypes: string[]): string | undefined {
     const priorities = [
       'application/json',
       'application/xml',
@@ -1310,16 +1313,7 @@ export class ImportExportService {
 
   private static parseUrlEncodedBody(body: string): KeyValue[] {
     if (!body) { return []; }
-    return body.split('&').filter((entry) => entry.length > 0).map((entry) => {
-      const separator = entry.indexOf('=');
-      const rawKey = separator >= 0 ? entry.slice(0, separator) : entry;
-      const rawValue = separator >= 0 ? entry.slice(separator + 1) : '';
-      return {
-        key: decodeURIComponent(rawKey.replace(/\+/g, ' ')),
-        value: decodeURIComponent(rawValue.replace(/\+/g, ' ')),
-        enabled: true,
-      };
-    });
+    return parseQueryString(body).map((pair) => ({ ...pair, enabled: true }));
   }
 
   private static importEnvironmentKeyValue(value: unknown): KeyValue | null {

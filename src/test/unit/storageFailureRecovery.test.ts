@@ -242,7 +242,7 @@ describe('Storage failure recovery', () => {
     const before = fs.readFileSync(target);
     const marker = path.join(directory, '.workspace-import-recovery.json');
     fs.writeFileSync(marker, JSON.stringify({ version: 1, ownerPid: process.pid,
-      files: files.map(name => ({ name, contents: name === 'collections.json' ? before.toString('base64') : null })) }));
+      files: files.map(name => ({ name, contents: name === 'collections.json' ? Buffer.from('[]').toString('base64') : null })) }));
     const nativeFs: typeof fs = require('fs');
     const write = nativeFs.writeFileSync;
     try {
@@ -256,6 +256,48 @@ describe('Storage failure recovery', () => {
     assert.ok(fs.existsSync(marker + '.lock'));
     assert.throws(() => storage.getCollections(), /marker is missing or unreadable/);
     assert.deepStrictEqual(fs.readFileSync(target), before);
+  });
+
+  for (const finishedBy of ['restored originals', 'a running window'] as const) {
+    it(`continues without a leftover lock when another window finished the import: ${finishedBy}`, () => {
+      storage.saveCollections([{ id: 'current', name: 'Current', items: [] }]);
+      const target = path.join(directory, 'collections.json');
+      const before = fs.readFileSync(target);
+      const marker = path.join(directory, '.workspace-import-recovery.json');
+      const running = finishedBy === 'a running window';
+      fs.writeFileSync(marker, JSON.stringify({ version: 1, ownerPid: running ? process.ppid : process.pid,
+        files: files.map(name => ({ name, contents: name === 'collections.json'
+          ? (running ? Buffer.from('[]') : before).toString('base64') : null })) }));
+      const nativeFs: typeof fs = require('fs');
+      const write = nativeFs.writeFileSync;
+      try {
+        nativeFs.writeFileSync = (file, data, options) => {
+          write(file, data, options);
+          if (typeof file === 'string' && path.basename(file) === 'owner.json') { fs.unlinkSync(marker); }
+        };
+        assert.deepStrictEqual(storage.getCollections().map(collection => collection.id), ['current']);
+      } finally { nativeFs.writeFileSync = write; }
+      assert.deepStrictEqual(fs.readFileSync(target), before);
+      assert.ok(!fs.existsSync(marker + '.lock'));
+    });
+  }
+
+  it('keeps reading when a window finishes its import between the two marker checks', () => {
+    storage.saveCollections([{ id: 'current', name: 'Current', items: [] }]);
+    const marker = path.join(directory, '.workspace-import-recovery.json');
+    fs.writeFileSync(marker, 'finishing');
+    const nativeFs = require('fs') as { lstatSync: unknown };
+    const lstat = nativeFs.lstatSync as (...params: unknown[]) => unknown;
+    let finished = false;
+    try {
+      nativeFs.lstatSync = (file: unknown, ...args: unknown[]) => {
+        if (file === marker && !finished) { finished = true; fs.unlinkSync(marker); }
+        return lstat(file, ...args);
+      };
+      assert.deepStrictEqual(storage.getCollections().map(collection => collection.id), ['current']);
+    } finally { nativeFs.lstatSync = lstat; }
+    assert.ok(finished);
+    assert.ok(!fs.existsSync(marker + '.lock'));
   });
 
   it('never writes or removes the source when a stale claimant meets a new recovery generation', () => {

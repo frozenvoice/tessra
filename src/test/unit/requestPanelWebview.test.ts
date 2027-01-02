@@ -922,13 +922,16 @@ describe('RequestPanel Webview', () => {
       'function isWebSocketUrl(url)',
       'function normalizeBodyType(bodyType)'
     );
+    const disconnected: unknown[] = [];
     const context: {
       activeVarValues: Record<string, string>;
       normalizeRequestType?: (value: string | undefined, url: string) => 'http' | 'websocket';
       syncRequestTypeFromUrl?: (tab: { requestType?: string; url?: string }) => 'http' | 'websocket';
       syncAllRequestTypesFromUrls?: () => void;
       tabs?: Array<{ requestType?: string; url?: string }>;
+      disconnectWebSocketIfOpen: (tab: unknown) => void;
     } = {
+      disconnectWebSocketIfOpen: (tab) => { disconnected.push(tab); },
       activeVarValues: {
         wsBaseUrl: 'wss://ws.ifelse.io',
         wsHost: 'wss://ws.ifelse.io',
@@ -963,8 +966,10 @@ describe('RequestPanel Webview', () => {
     assert.strictEqual(context.tabs[0].requestType, 'websocket');
 
     context.activeVarValues.wsHost = 'https://jsonplaceholder.typicode.com';
+    disconnected.length = 0;
     context.syncAllRequestTypesFromUrls?.();
     assert.strictEqual(context.tabs[0].requestType, 'http');
+    assert.deepStrictEqual(disconnected, [context.tabs[0]], 'an open socket does not outlive its WebSocket screen');
   });
 
   it('renders the primary button from the resolved WebSocket mode, not the HTTP method', () => {
@@ -1945,7 +1950,7 @@ describe('RequestPanel Webview', () => {
     assert.match(script, /var secondary = '';/);
     assert.doesNotMatch(script, /var secondary = tr\('webview\.stage\.ready\.detail'\);/);
     assert.doesNotMatch(script, /secondary = tab\.response\.status \+ ' ' \+ \(tab\.response\.statusText \|\| ''\);/);
-    assert.match(script, /row\.className = 'runner-row method-' \+ msg\.method \+ ' ' \+ cls;/);
+    assert.match(script, /row\.className = 'runner-row method-' \+ method \+ ' ' \+ cls;/);
   });
 
   it('keeps inert data-testid hooks for UI E2E without duplicates in static HTML shell', () => {
@@ -2026,7 +2031,8 @@ describe('RequestPanel Webview', () => {
     assert.match(script, /applyManualRequestAreaHeight\(\s*splitDragState\.reqArea,\s*splitDragState\.splitEl,/);
     assert.match(script, /var activeTab = tabs\.find\(function\(t\) \{ return t\.id === activeTabId; \}\);/);
     assert.match(script, /applyAdaptiveRequestAreaHeight\(reqArea, splitEl, dividerEl, progressEl, activeTab\);/);
-    assert.match(script, /if \(savedHeight && !isRequestEditorCollapsed\(tab\)\) \{[\s\S]*?\} else \{[\s\S]*?applyAdaptiveRequestAreaHeight\(\s*adaptiveReqArea,\s*mainContent\.querySelector\('\.split'\),/);
+    assert.match(script, /applyAdaptiveRequestAreaHeight\(\s*mainContent\.querySelector\('\.req-area'\),\s*mainContent\.querySelector\('\.split'\),/);
+    assert.doesNotMatch(script, /savedHeight/);
     assert.match(htmlSource, /\.res-area\{flex:1 1 0;min-height:0;overflow:auto;display:flex;flex-direction:column;padding:0 10px\}/);
     assert.match(htmlSource, /\.res-empty-shell\{flex:1;min-height:0;overflow:auto;[^}]*\}/);
     assert.match(htmlSource, /\.var-usage\{display:flex;align-items:center;gap:6px;padding:0;flex-wrap:wrap\}/);

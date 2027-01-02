@@ -80,18 +80,20 @@ test.describe('E2E #24 Offline HTML preview', () => {
       await expect(preview.getByTestId('preview-blocked-assets')).toHaveText('19');
       await expect(snapshot.locator('h2')).toHaveText('Useful static response content');
       await expect(snapshot.locator('td')).toHaveText('Static table cell');
-      await expect(snapshot.locator('#preview-local-link')).toHaveAttribute('href', '#preview-local-section');
-      await expect(snapshot.locator('#preview-svg-local')).toHaveAttribute('xlink:href', '#preview-local-section');
+      await expect(snapshot.locator('#tessra-preview-preview-local-link')).toHaveAttribute('href', '#tessra-preview-preview-local-section');
+      await expect(snapshot.locator('#tessra-preview-preview-svg-local')).toHaveAttribute('xlink:href', '#tessra-preview-preview-local-section');
+      // 응답의 id는 패널 요소와 겹치지 않게 바뀌고, 링크는 바뀐 대상을 계속 가리킨다.
+      await expect(snapshot.locator('#tessra-preview-preview-local-section')).toHaveText('Local section remains accessible.');
       await expect.poll(async () => ({
-        set: await snapshot.locator('#preview-svg-animated').evaluate((node) => (node as SVGAnchorElement).href.animVal),
-        animate: await snapshot.locator('#preview-svg-animate').evaluate((node) => (node as SVGAnchorElement).href.animVal),
-      })).toEqual({ set: '#preview-local-section', animate: '#preview-local-section' });
-      await expect(snapshot.locator('#preview-data-image')).toHaveAttribute('src', /^data:image\/gif;base64,/);
-      await expect.poll(() => snapshot.locator('#preview-data-image').evaluate((node) => {
+        set: await snapshot.locator('#tessra-preview-preview-svg-animated').evaluate((node) => (node as SVGAnchorElement).href.animVal),
+        animate: await snapshot.locator('#tessra-preview-preview-svg-animate').evaluate((node) => (node as SVGAnchorElement).href.animVal),
+      })).toEqual({ set: '#tessra-preview-preview-local-section', animate: '#tessra-preview-preview-local-section' });
+      await expect(snapshot.locator('#tessra-preview-preview-data-image')).toHaveAttribute('src', /^data:image\/gif;base64,/);
+      await expect.poll(() => snapshot.locator('#tessra-preview-preview-data-image').evaluate((node) => {
         const image = node as HTMLImageElement;
         return image.complete && image.naturalWidth > 0;
       })).toBe(true);
-      await expect(snapshot.locator('#preview-external-link')).toHaveText('External link text remains');
+      await expect(snapshot.locator('#tessra-preview-preview-external-link')).toHaveText('External link text remains');
       await expect(snapshot.locator('script,style,noscript,iframe,object,embed,link,source,audio,video,track,base,set,animate,meta')).toHaveCount(0);
 
       const unsafeAttributes = await snapshot.evaluate((element) => Array.from(element.querySelectorAll('*')).flatMap((node) =>
@@ -101,8 +103,8 @@ test.describe('E2E #24 Offline HTML preview', () => {
             && !attribute.value.startsWith('#') && !attribute.value.startsWith('data:')))
           .map((attribute) => `${node.tagName}:${attribute.name}`)));
       expect(unsafeAttributes).toEqual([]);
-      await snapshot.locator('#preview-event-target').click();
-      await snapshot.locator('#preview-local-link').click();
+      await snapshot.locator('#tessra-preview-preview-event-target').click();
+      await snapshot.locator('#tessra-preview-preview-local-link').click();
       await expect(frame.locator('body')).not.toHaveAttribute('data-preview-attack', 'executed');
       await expect(frame.locator('[data-testid="request-url"]')).toHaveValue(`${sourceUrl}/preview`);
 

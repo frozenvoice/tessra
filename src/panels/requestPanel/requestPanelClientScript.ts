@@ -455,13 +455,22 @@ function getUnresolvedDraftVariableNames(tab) {
   );
   collectTemplateVariablesFromKeyValues(names, tab.headers);
   collectTemplateVariablesFromKeyValues(names, tab.params);
-  collectTemplateVariableNames(names, tab.body);
-  collectTemplateVariableNames(names, tab.binaryFilePath);
-  (tab.formData || []).forEach(function(field) {
-    if (!field || field.enabled === false) return;
-    collectTemplateVariableNames(names, field.key);
-    collectTemplateVariableNames(names, field.value);
-  });
+  // 선택하지 않은 Body 타입에 남은 입력은 전송하지 않으므로 경고하지 않는다.
+  var bodyType = normalizeBodyType(tab.bodyType);
+  if (isWebSocketTab(tab)) {
+    // WebSocket은 Body 타입과 관계없이 작성한 메시지를 보낸다.
+    collectTemplateVariableNames(names, tab.body);
+  } else if (bodyType === 'binary') {
+    collectTemplateVariableNames(names, tab.binaryFilePath);
+  } else if (bodyType === 'formdata') {
+    (tab.formData || []).forEach(function(field) {
+      if (!field || field.enabled === false) return;
+      collectTemplateVariableNames(names, field.key);
+      collectTemplateVariableNames(names, field.value);
+    });
+  } else if (bodyType !== 'none') {
+    collectTemplateVariableNames(names, tab.body);
+  }
   if (!tab.skipDefaultHeaders) {
     collectTemplateVariablesFromKeyValues(names, workspaceDefaultHeaders);
   }
@@ -976,7 +985,10 @@ function syncRequestTypeFromUrl(tab) {
 }
 
 function syncAllRequestTypesFromUrls() {
-  tabs.forEach(syncRequestTypeFromUrl);
+  tabs.forEach(function(tab) {
+    // 변수 값이 바뀌어 HTTP 탭이 되면 연결을 끊을 화면도 사라지므로 열린 소켓을 남기지 않는다.
+    if (syncRequestTypeFromUrl(tab) !== 'websocket') disconnectWebSocketIfOpen(tab);
+  });
 }
 
 function isWebSocketTab(tab) {
@@ -1107,7 +1119,7 @@ document.addEventListener('keydown', (e) => {
     const index = Number(digitMatch[1]) - 1;
     if (e.shiftKey) {
       const responseTabName = ['resBody', 'resCookies', 'resHeaders', 'resTests', 'resPreview'][index];
-      if (responseTabName) {
+      if (responseTabName && mainContent.querySelector('.js-res-tabs .tab[data-tab="' + responseTabName + '"]')) {
         e.preventDefault();
         switchResponseTabInContent(mainContent, responseTabName);
       }
@@ -1240,8 +1252,11 @@ function requestSettingsSnapshot(tab) {
 }
 
 function buildSaveRequestMessage(tab, requestId) {
+  // 저장 위치를 고르는 동안 바꾼 내용까지 저장된 것으로 표시하지 않도록 보낸 시점의 내용을 기억한다.
+  tab._savingSnapshot = snapshotTab(tab);
   var payload = {
     type: 'saveRequest',
+    tabId: tab.id,
     requestType: normalizeRequestType(tab.requestType, tab.url),
     method: tab.method,
     url: tab.url,
@@ -1293,7 +1308,7 @@ function isTabDirty(tab) {
       tab.followRedirects ||
       tab.saveToHistory === false ||
       (tab.tlsValidation && tab.tlsValidation !== 'default') ||
-      tab.maxResponseSizeKb ||
+      normalizeMaxResponseSizeSetting(tab.maxResponseSizeKb) !== DEFAULT_MAX_RESPONSE_SIZE_KB ||
       tab.retryCount ||
       tab.retryDelayMs ||
       tab.stopAfterHeaders ||
@@ -1350,6 +1365,11 @@ ${getRequestPanelSettingsClientScript()}
 
 ${getRequestPanelPathVariablesClientScript()}
 
+/** 저장 파일이나 가져온 자료의 메서드는 클래스와 markup에 쓰이므로 지원하는 이름만 받는다. */
+function normalizeHttpMethod(value) {
+  var method = String(value || '').toUpperCase();
+  return ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'].indexOf(method) >= 0 ? method : 'GET';
+}
 function cloneKvList(items) { return TessraClientRuntime.cloneKvList(items); }
 function cloneFormDataList(items, regenerateIds) { return TessraClientRuntime.cloneFormDataList(items, regenerateIds); }
 function cloneAuthConfig(auth) { return TessraClientRuntime.cloneAuthConfig(auth); }
@@ -1370,7 +1390,7 @@ function cloneScriptsConfig(scripts) { return TessraClientRuntime.cloneScriptsCo
     name: autoName ? tr('webview.stage.newRequest') : (incomingName || tr('webview.stage.newRequest')),
     autoName: autoName,
     requestType: normalizeRequestType(data?.requestType, data?.url),
-    method: data?.method || 'GET',
+    method: normalizeHttpMethod(data?.method),
     url: data?.url || '',
     headers: cloneKvList(data?.headers),
     params: cloneKvList(data?.params),
@@ -1416,8 +1436,11 @@ function cloneScriptsConfig(scripts) { return TessraClientRuntime.cloneScriptsCo
   syncRequestTypeFromUrl(tab);
   resetBodyUndoState(tab, tab.body);
   
+  delete tab.savedSnapshot;
   if (data?.requestId) {
-    tab._snapshot = snapshotTab(tab);
+    // 저장하지 않은 편집이 있던 탭은 저장본을 기준으로 복원해야 닫을 때 편집이 경고 없이 사라지지 않는다.
+    tab._snapshot = data.savedSnapshot || snapshotTab(tab);
+    tab.dirty = isTabDirty(tab);
   }
   tabs.push(tab);
   switchTab(id);
@@ -1614,9 +1637,14 @@ function addRipple(btn, e) {
 
 function showBtnFeedback(btn, text, duration) {
   duration = duration || 1500;
-  const origHtml = btn.innerHTML;
+  // 표시 중에 다시 누르면 안내 문구가 원래 라벨로 저장되지 않게 처음 내용만 기억한다.
+  if (btn._feedbackTimer) clearTimeout(btn._feedbackTimer);
+  else btn._feedbackHtml = btn.innerHTML;
   btn.innerHTML = text;
-  setTimeout(() => { btn.innerHTML = origHtml; }, duration);
+  btn._feedbackTimer = setTimeout(() => {
+    btn.innerHTML = btn._feedbackHtml;
+    btn._feedbackTimer = null;
+  }, duration);
 }
 
 // Floating toast (for row-level copy feedback etc.)
@@ -2510,8 +2538,6 @@ function renderContent() {
     return;
   }
   
-  var prevReqArea = mainContent.querySelector('.req-area');
-  var savedHeight = prevReqArea && prevReqArea.dataset.manualHeight ? prevReqArea.style.height : null;
   const tab = tabs.find(t => t.id === activeTabId);
   if (!tab) return;
   syncRequestTypeFromUrl(tab);
@@ -2655,31 +2681,14 @@ function renderContent() {
   }
 
   
-  if (savedHeight && !isRequestEditorCollapsed(tab)) {
-    var newReqArea = mainContent.querySelector('.req-area');
-    if (newReqArea) {
-      applyManualRequestAreaHeight(
-        newReqArea,
-        mainContent.querySelector('.split'),
-        mainContent.querySelector('.divider'),
-        mainContent.querySelector('.bullet-progress'),
-        savedHeight,
-        tab,
-        false
-      );
-    }
-  } else {
-    var adaptiveReqArea = mainContent.querySelector('.req-area');
-    if (adaptiveReqArea) {
-      applyAdaptiveRequestAreaHeight(
-        adaptiveReqArea,
-        mainContent.querySelector('.split'),
-        mainContent.querySelector('.divider'),
-        mainContent.querySelector('.bullet-progress'),
-        tab
-      );
-    }
-  }
+  // 조절한 높이는 탭마다 저장한다. 직전 화면에서 읽으면 다른 탭의 높이를 물려받는다.
+  applyAdaptiveRequestAreaHeight(
+    mainContent.querySelector('.req-area'),
+    mainContent.querySelector('.split'),
+    mainContent.querySelector('.divider'),
+    mainContent.querySelector('.bullet-progress'),
+    tab
+  );
 }
 
 function getContentKey(tab) {
@@ -2957,7 +2966,6 @@ function bindContentEvents() {
       }
       syncParamsFromUrlInput(mc, previousUrl);
       refreshPathVariablesSection(mc);
-      checkUnresolvedVars();
       markDirty();
       activeTab = tabs.find(t => t.id === activeTabId);
       if (activeTab) {
@@ -2966,6 +2974,8 @@ function bindContentEvents() {
         syncRequestTypeFromUrl(activeTab);
       }
       if (wasWs !== isWebSocketTab(activeTab)) {
+        // HTTP 화면에는 연결 해제 버튼이 없으므로 열린 소켓을 남기지 않는다.
+        if (wasWs) disconnectWebSocketIfOpen(activeTab);
         var caret = e.target.selectionStart;
         renderTabBar();
         renderContent();
@@ -2977,7 +2987,7 @@ function bindContentEvents() {
         }
         return;
       }
-      refreshRequestPreflight(mc);
+      refreshDraftInsights(mc);
     });
     urlInputEl.addEventListener('keydown', function(e) {
       if (e.defaultPrevented) return;
@@ -3120,7 +3130,7 @@ function bindContentEvents() {
     }
     if (e.target.classList.contains('js-formdata-browse')) {
       const row = e.target.closest('.formdata-row');
-      vscode.postMessage({ type: 'pickFile', target: 'formdata', rowId: row?.dataset.rowId });
+      vscode.postMessage({ type: 'pickFile', target: 'formdata', rowId: row?.dataset.rowId, tabId: activeTabId });
     }
   });
   mc.querySelector('.js-formdata-rows')?.addEventListener('change', (e) => {
@@ -3138,7 +3148,7 @@ function bindContentEvents() {
   mc.querySelectorAll('.formdata-row').forEach(syncFormDataRow);
 
   mc.querySelector('.js-browse-binary')?.addEventListener('click', () => {
-    vscode.postMessage({ type: 'pickFile', target: 'binary' });
+    vscode.postMessage({ type: 'pickFile', target: 'binary', tabId: activeTabId });
   });
   mc.querySelector('.js-binary-path')?.addEventListener('input', function() {
     markDirty();
@@ -3308,6 +3318,8 @@ function syncKvRowSensitivity(row) {
   var revealBtn = row.querySelector('.kv-reveal');
   if (!keyInput || !valueInput || !revealBtn) return;
   var sensitive = isSensitiveKeyName(keyInput.value);
+  // 민감 여부가 그대로면 사용자가 누른 보기 상태를 유지한다.
+  if (sensitive === !revealBtn.classList.contains('hidden')) return;
   valueInput.type = sensitive ? 'password' : 'text';
   revealBtn.classList.toggle('hidden', !sensitive);
   revealBtn.textContent = tr('webview.revealShort');
@@ -3760,7 +3772,18 @@ window.addEventListener('message', (event) => {
     });
   }
 
-  if (msg.type === 'pickFileResult') {
+  if (msg.type === 'pickFileResult' && msg.tabId && msg.tabId !== activeTabId) {
+    // 파일을 고르는 동안 다른 탭으로 옮겼으면 요청한 탭의 저장된 상태만 바꾼다.
+    var pickTab = tabs.find(function(t) { return t.id === msg.tabId; });
+    var pickField = (pickTab?.formData || []).find(function(field) { return field.id === msg.rowId; });
+    if (pickTab && msg.filePath && (msg.target === 'binary' || pickField)) {
+      if (msg.target === 'binary') pickTab.binaryFilePath = msg.filePath;
+      else pickField.value = msg.filePath;
+      pickTab.dirty = isTabDirty(pickTab);
+      renderTabBar();
+      debouncePersist();
+    }
+  } else if (msg.type === 'pickFileResult') {
     if (msg.target === 'binary') {
       var binaryInput = mainContent.querySelector('.js-binary-path');
       if (binaryInput && msg.filePath) {
@@ -3828,28 +3851,28 @@ window.addEventListener('message', (event) => {
   if (msg.type === 'saveRequestResult') {
     if (msg.saved) {
       
-      var savedTab = _pendingCloseAfterSave
-        ? tabs.find(function(t){return t.id === _pendingCloseAfterSave})
-        : tabs.find(function(t){return t.id === activeTabId});
+      var savedTabId = msg.tabId || _pendingCloseAfterSave || activeTabId;
+      var savedTab = tabs.find(function(t){return t.id === savedTabId});
       if (savedTab) {
         if (msg.requestId) savedTab.requestId = msg.requestId;
         if (msg.name) savedTab.name = msg.name;
         savedTab.autoName = false;
-        savedTab._snapshot = snapshotTab(savedTab);
-        savedTab.dirty = false;
+        savedTab._snapshot = savedTab._savingSnapshot || snapshotTab(savedTab);
+        savedTab._savingSnapshot = null;
+        savedTab.dirty = isTabDirty(savedTab);
       }
       renderTabBar();
       if (pendingSaveBtn) {
         showBtnFeedback(pendingSaveBtn, tr('webview.saved'), 1200);
       }
       
-      if (_pendingCloseAfterSave) {
-        doCloseTab(_pendingCloseAfterSave);
+      // 저장이 끝난 탭만 닫는다. 저장하는 동안 더 고쳤으면 그 편집이 남도록 열어 둔다.
+      if (_pendingCloseAfterSave && _pendingCloseAfterSave === savedTabId) {
+        if (!savedTab || !savedTab.dirty) doCloseTab(_pendingCloseAfterSave);
         _pendingCloseAfterSave = null;
       }
       debouncePersist();
-    } else {
-      
+    } else if (!msg.tabId || msg.tabId === _pendingCloseAfterSave) {
       _pendingCloseAfterSave = null;
     }
     pendingSaveBtn = null;
@@ -4394,7 +4417,7 @@ function handleVariableAutocompleteKeydown(event) {
 function buildWebviewDraftState() {
   saveActiveTabState();
   var tabData = tabs.map(function(t) {
-    return Object.assign({ name: t.name, autoName: !!t.autoName, requestType: normalizeRequestType(t.requestType, t.url), requestEditorTab: normalizeRequestEditorTab(t.requestEditorTab), requestEditorExpanded: t.requestEditorExpanded !== false, requestSplitHeightPx: normalizeRequestSplitHeight(t.requestSplitHeightPx) || undefined, method: t.method, url: t.url, headers: t.headers, params: t.params, pathVariableOverrides: prunePathVariableOverrides(t.url || '', t.pathVariableOverrides), body: t.body, bodyType: t.bodyType, formData: t.formData || [], binaryFilePath: t.binaryFilePath || '', auth: t.auth, scripts: t.scripts || { preRequest: '', test: '' }, jsonFormatStyle: t.jsonFormatStyle, xmlFormatStyle: t.xmlFormatStyle, formatIndent: t.formatIndent, responseSearchQuery: t.responseSearchQuery || '', responseSearchIndex: typeof t.responseSearchIndex === 'number' ? t.responseSearchIndex : 0, responseSearchCaseSensitive: t.responseSearchCaseSensitive === true, responseSearchRegex: t.responseSearchRegex === true, scriptHelpCollapsed: t.scriptHelpCollapsed === true, pinned: t.pinned || false, requestId: t.requestId || undefined }, requestSettingsSnapshot(t));
+    return Object.assign({ name: t.name, autoName: !!t.autoName, requestType: normalizeRequestType(t.requestType, t.url), requestEditorTab: normalizeRequestEditorTab(t.requestEditorTab), requestEditorExpanded: t.requestEditorExpanded !== false, requestSplitHeightPx: normalizeRequestSplitHeight(t.requestSplitHeightPx) || undefined, method: t.method, url: t.url, headers: t.headers, params: t.params, pathVariableOverrides: prunePathVariableOverrides(t.url || '', t.pathVariableOverrides), body: t.body, bodyType: t.bodyType, formData: t.formData || [], binaryFilePath: t.binaryFilePath || '', auth: t.auth, scripts: t.scripts || { preRequest: '', test: '' }, jsonFormatStyle: t.jsonFormatStyle, xmlFormatStyle: t.xmlFormatStyle, formatIndent: t.formatIndent, responseSearchQuery: t.responseSearchQuery || '', responseSearchIndex: typeof t.responseSearchIndex === 'number' ? t.responseSearchIndex : 0, responseSearchCaseSensitive: t.responseSearchCaseSensitive === true, responseSearchRegex: t.responseSearchRegex === true, scriptHelpCollapsed: t.scriptHelpCollapsed === true, pinned: t.pinned || false, requestId: t.requestId || undefined, savedSnapshot: t.requestId && t._snapshot && isTabDirty(t) ? t._snapshot : undefined }, requestSettingsSnapshot(t));
   });
   var activeIdx = tabs.findIndex(function(t) { return t.id === activeTabId; });
   return {

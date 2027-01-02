@@ -212,7 +212,8 @@ export class CurlService {
           const value = readValue(tok);
           if (!value) { break; }
           const sepIdx = value.indexOf(':');
-          if (sepIdx > 0) {
+          // 사용자 이름 없이 토큰만 보내는 `:token`도 curl이 허용하는 형식이다.
+          if (sepIdx >= 0) {
             auth.type = 'basic';
             auth.basic = {
               username: value.substring(0, sepIdx),
@@ -346,7 +347,7 @@ export class CurlService {
         try {
           const decoded = Buffer.from(val.substring(6), 'base64').toString();
           const sepIdx = decoded.indexOf(':');
-          if (sepIdx > 0) {
+          if (sepIdx >= 0) {
             auth.type = 'basic';
             auth.basic = {
               username: decoded.substring(0, sepIdx),
@@ -403,9 +404,8 @@ export class CurlService {
     const activeHeaders = (req.headers ?? [])
       .filter((header) => header.enabled && header.key)
       .map((header) => ({ ...header }));
-    const activeParams = (req.params ?? [])
-      .filter((param) => param.enabled && param.key)
-      .map((param) => ({ ...param }));
+    // 실제 전송과 같은 순서다. URL에만 있는 쿼리를 먼저 모으고, 끈 행도 남겨 URL의 같은 쿼리를 함께 뺀다.
+    const activeParams = coalesceQueryParams(fullUrl, req.params ?? []);
 
     if (req.auth?.type === 'basic' || req.auth?.type === 'bearer') {
       this.removeHeader(activeHeaders, 'Authorization');
@@ -422,10 +422,15 @@ export class CurlService {
       }
     }
     if (activeParams.length > 0) {
-      fullUrl = buildUrl(fullUrl, coalesceQueryParams(fullUrl, activeParams));
+      fullUrl = buildUrl(fullUrl, activeParams);
     }
 
-    if (req.method && req.method !== 'GET') {
+    const sendsFormData = req.bodyType === 'formdata'
+      && (req.formData ?? []).some((field) => field.enabled !== false && field.key);
+    const sendsBinary = req.bodyType === 'binary' && !!req.binaryFilePath;
+    const sendsText = req.bodyType !== 'none' && req.bodyType !== 'formdata' && req.bodyType !== 'binary' && !!req.body;
+    // curl은 Body 옵션이 있으면 메서드를 POST로 바꾸므로 GET도 명시한다.
+    if (req.method && (req.method !== 'GET' || sendsFormData || sendsBinary || sendsText)) {
       parts.push(`-X ${req.method}`);
     }
 
@@ -455,8 +460,8 @@ export class CurlService {
       parts.push(`-H '${CurlService.shellEscape(header.key)}: ${CurlService.shellEscape(header.value)}'`);
     }
 
-    if (req.bodyType === 'formdata' && req.formData && req.formData.length > 0) {
-      for (const field of req.formData.filter((field) => field.enabled !== false && field.key)) {
+    if (sendsFormData) {
+      for (const field of (req.formData ?? []).filter((field) => field.enabled !== false && field.key)) {
         if (field.type === 'file') {
           const filePath = CurlService.escapeFormFilePath(field.value);
           parts.push(`-F '${CurlService.shellEscape(field.key)}=@${CurlService.shellEscape(filePath)}'`);
@@ -466,9 +471,9 @@ export class CurlService {
           parts.push(`-F '${CurlService.shellEscape(field.key)}=${CurlService.shellEscape(field.value)}'`);
         }
       }
-    } else if (req.bodyType === 'binary' && req.binaryFilePath) {
-      parts.push(`--data-binary '@${CurlService.shellEscape(req.binaryFilePath)}'`);
-    } else if (req.body) {
+    } else if (sendsBinary) {
+      parts.push(`--data-binary '@${CurlService.shellEscape(req.binaryFilePath!)}'`);
+    } else if (sendsText && req.body) {
       // -d는 @로 시작하는 값을 로컬 파일 경로로 읽는다. --data-raw는 항상 값 그대로 보낸다.
       const dataFlag = req.body.startsWith('@') ? '--data-raw' : '-d';
       parts.push(`${dataFlag} '${CurlService.shellEscape(req.body)}'`);
@@ -544,10 +549,11 @@ export class CurlService {
     if (CurlService.isBooleanShortBundle(next)) {
       return true;
     }
-    return kind !== 'generic' && CurlService.isCompactValueShortOption(next);
+    // curl은 `-o -dfile`의 -dfile을 출력 파일 이름으로 읽는다.
+    return kind !== 'generic' && kind !== 'unsupported' && CurlService.isCompactValueShortOption(next);
   }
 
-  private static valueKindForOptionToken(token: string): 'method' | 'header' | 'generic' | undefined {
+  private static valueKindForOptionToken(token: string): 'method' | 'header' | 'generic' | 'unsupported' | undefined {
     const option = CurlService.splitOptionToken(token);
     if (option.inlineValue !== undefined) { return undefined; }
     switch (option.flag) {
@@ -579,7 +585,8 @@ export class CurlService {
       case '--url':
         return 'generic';
       default:
-        return undefined;
+        return UNSUPPORTED_VALUE_SHORT_FLAGS.has(option.flag) || UNSUPPORTED_VALUE_LONG_FLAGS.has(option.flag)
+          ? 'unsupported' : undefined;
     }
   }
 
@@ -759,7 +766,8 @@ export class CurlService {
     let index = 0;
     while (index < raw.length) {
       const ch = raw[index];
-      if (ch === '^' && /^\^(?:"|\s*\r?\n)/.test(raw.slice(index))) { return 'cmd'; }
+      // 큰따옴표 안의 ^는 cmd에서도 일반 문자다. "a^"로 끝나는 Bash 값을 cmd로 보지 않는다.
+      if (ch === '^' && (inDouble ? /^\^\s*\r?\n/ : /^\^(?:"|\s*\r?\n)/).test(raw.slice(index))) { return 'cmd'; }
       if (ch === '`' && /^`(?:["'`]|\s*\r?\n)/.test(raw.slice(index))) {
         powershell = true;
         index += 2;
@@ -894,9 +902,17 @@ export class CurlService {
     let out = '';
     let inSingle = false;
     let inDouble = false;
+    let doubleStart = 0;
     let index = 0;
     while (index < raw.length) {
       const ch = raw[index];
+      // PowerShell의 백슬래시는 일반 문자다. `{\"a\":1}` 표기는 그대로 받되 "C:\dir\" 같은 폴더 경로는 여기서 닫는다.
+      if (ch === '\\' && inDouble && /^\\"(?:\s|$)/.test(raw.slice(index, index + 3))
+        && /(?:^|[=@])(?:[A-Za-z]:\\|\\\\|\.{1,2}\\)[^"]*$/.test(raw.slice(doubleStart, index + 1))) {
+        out += '\\\\';
+        index++;
+        continue;
+      }
       if (ch === "'" && !inDouble) {
         if (inSingle && raw[index + 1] === "'") {
           out += "'\\''";
@@ -910,6 +926,7 @@ export class CurlService {
       }
       if (ch === '"' && !inSingle) {
         inDouble = !inDouble;
+        doubleStart = index + 1;
         out += ch;
         index++;
         continue;

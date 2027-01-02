@@ -1134,6 +1134,7 @@ export class StorageService {
       requestId: typeof tab.requestId === 'undefined' || tab.requestId === null
         ? undefined
         : this.asString(tab.requestId, `${label}.requestId`),
+      savedSnapshot: typeof tab.savedSnapshot === 'string' && tab.savedSnapshot ? tab.savedSnapshot : undefined,
       webSocketKeepAliveMessage: typeof tab.webSocketKeepAliveMessage === 'undefined' || tab.webSocketKeepAliveMessage === null
         ? undefined
         : this.normalizeStringValue(tab.webSocketKeepAliveMessage, `${label}.webSocketKeepAliveMessage`),
@@ -1392,56 +1393,45 @@ export class StorageService {
       return { changed: false, conflicts: [], appliedKeys: [] };
     }
 
-    const byKey = (variables: KeyValue[]): Map<string, KeyValue> => {
-      const result = new Map<string, KeyValue>();
+    // 치환과 script는 같은 이름의 활성 행 중 마지막 값을 쓴다. 꺼 둔 행은 비교하지도 바꾸지도 않는다.
+    const enabledValues = (variables: KeyValue[]): Map<string, string[]> => {
+      const result = new Map<string, string[]>();
       for (const variable of variables) {
-        if (variable && typeof variable.key === 'string' && variable.key) {
-          result.set(variable.key, { ...variable });
-        }
+        if (!variable || typeof variable.key !== 'string' || !variable.key || variable.enabled === false) { continue; }
+        const values = result.get(variable.key) ?? [];
+        values.push(variable.value);
+        result.set(variable.key, values);
       }
       return result;
     };
-    const same = (left: KeyValue | undefined, right: KeyValue | undefined): boolean => {
-      if (!left || !right) { return left === right; }
-      return left.key === right.key && left.value === right.value && left.enabled === right.enabled;
-    };
+    const same = (left: string[] = [], right: string[] = []): boolean =>
+      left.length === right.length && left.every((value, index) => value === right[index]);
 
-    const baseline = byKey(baseVariables);
-    const next = byKey(nextVariables);
-    const current = byKey(environment.variables);
-    const currentEntries = new Map<string, KeyValue[]>();
-    for (const variable of environment.variables) {
-      const entries = currentEntries.get(variable.key) ?? [];
-      entries.push(variable);
-      currentEntries.set(variable.key, entries);
-    }
-    const allMatch = (entries: KeyValue[] | undefined, expected: KeyValue | undefined): boolean => {
-      if (!entries || entries.length === 0) { return !expected; }
-      return Boolean(expected) && entries.every((entry) => same(entry, expected));
-    };
-    const keys = new Set<string>([...baseline.keys(), ...next.keys()]);
+    const baseline = enabledValues(baseVariables);
+    const next = enabledValues(nextVariables);
+    const current = enabledValues(environment.variables);
+    const protectedKeys = new Set(environment.variables
+      .filter((entry) => entry.secretRef || entry.secretPendingRef).map((entry) => entry.key));
     const conflicts: string[] = [];
-    const changes = new Map<string, KeyValue | undefined>();
-    for (const key of keys) {
+    const changes = new Map<string, string[]>();
+    for (const key of new Set<string>([...baseline.keys(), ...next.keys()])) {
       const before = baseline.get(key);
       const desired = next.get(key);
       if (same(before, desired)) { continue; }
 
       // 신뢰된 script에도 키체인 참조의 삭제/평문 교체 권한을 자동으로 부여하지 않는다.
-      if (currentEntries.get(key)?.some((entry) => entry.secretRef || entry.secretPendingRef)) {
+      if (protectedKeys.has(key)) {
         conflicts.push(key);
         continue;
       }
 
       const now = current.get(key);
-      const entries = currentEntries.get(key);
-      if (!allMatch(entries, before)) {
-        if (!allMatch(entries, desired)) { conflicts.push(key); }
+      if (same(now, desired)) { continue; }
+      if (!same(now, before)) {
+        conflicts.push(key);
         continue;
       }
-      if (!same(now, desired)) {
-        changes.set(key, desired);
-      }
+      changes.set(key, desired ?? []);
     }
 
     if (changes.size === 0) {
@@ -1450,28 +1440,24 @@ export class StorageService {
 
     let merged = environment.variables.map((variable) => ({ ...variable }));
     const appliedKeys: string[] = [];
-    for (const [key, desired] of changes) {
-      const existingIndex = merged.findIndex((variable) => variable.key === key);
-      if (!desired) {
-        if (existingIndex >= 0) {
-          merged = merged.filter((variable) => variable.key !== key);
-          appliedKeys.push(key);
-        }
-      } else if (existingIndex >= 0) {
-        const existingId = merged[existingIndex].id;
-        if (merged.some((variable) => !same(variable, desired) && variable.key === key)) {
-          merged = merged.filter((variable) => variable.key !== key);
-          merged.splice(existingIndex, 0, { ...desired, ...(existingId ? { id: existingId } : {}) });
-          appliedKeys.push(key);
-        }
+    for (const [key, values] of changes) {
+      const isEnabledRow = (variable: KeyValue) => variable.key === key && variable.enabled !== false;
+      if (values.length === 0) {
+        // 결과에 꺼진 행으로 남아 있으면 지우지 않고 끈다.
+        const disabled = nextVariables.some((variable) => variable.key === key && variable.enabled === false)
+          && !baseVariables.some((variable) => variable.key === key && variable.enabled === false);
+        if (disabled) { merged.filter(isEnabledRow).forEach((variable) => { variable.enabled = false; }); }
+        else { merged = merged.filter((variable) => !isEnabledRow(variable)); }
       } else {
-        merged.push({ ...desired });
-        appliedKeys.push(key);
+        // 뒤쪽 활성 행부터 결과에 맞춘다. 줄어든 중복 행이 남으면 다음 변경이 충돌로 보인다.
+        const rows = merged.filter(isEnabledRow);
+        const surplus = new Set(rows.slice(0, Math.max(0, rows.length - values.length)));
+        merged = merged.filter((variable) => !surplus.has(variable));
+        const kept = rows.slice(surplus.size);
+        kept.forEach((variable, index) => { variable.value = values[index]; });
+        values.slice(kept.length).forEach((value) => merged.push({ key, value, enabled: true }));
       }
-    }
-
-    if (appliedKeys.length === 0) {
-      return { changed: false, conflicts, appliedKeys: [] };
+      appliedKeys.push(key);
     }
     environment.variables = merged;
     this.saveEnvironments(envs);
@@ -1484,6 +1470,11 @@ export class StorageService {
       if (typeof value !== 'string') { throw new Error('Active environment ID must be a string or null.'); }
       return value;
     });
+  }
+
+  /** 직전 읽기에서 환경 파일을 해석하지 못했다. 이때 빈 목록은 환경이 삭제됐다는 뜻이 아니다. */
+  isEnvironmentStoreUnreadable(): boolean {
+    return this.corruptJsonWarnings.has(this.resolveFilePath('environments.json'));
   }
 
   saveActiveEnvironmentId(id: string | null): void {
@@ -1677,17 +1668,29 @@ export class StorageService {
     const recoveryLock = `${recoveryPath}.lock`;
     if (!fs.existsSync(recoveryPath) && !fs.existsSync(recoveryLock)) { return; }
     const locked = () => new Error(`Workspace backup recovery is locked at ${recoveryLock}. Preserve ${recoveryPath} and the pre-import backup. After confirming other Tessra hosts have stopped and the recovery marker is intact, preserve the lock contents and remove only the lock directory to retry recovery.`);
-    const markerHash = createHash('sha256').update(this.readImportRecoveryMarker(recoveryPath)).digest('hex');
+    const source = this.readImportRecoveryMarker(recoveryPath);
+    if (!source) {
+      // 확인하는 사이 다른 창이 가져오기나 복구를 끝냈다. 잠금만 남은 상태는 원본이 없으므로 그대로 알린다.
+      if (!fs.existsSync(recoveryLock)) { return; }
+      throw this.unreadableImportRecoveryMarker(recoveryPath);
+    }
+    const markerHash = createHash('sha256').update(source).digest('hex');
     const owner = this.claimImportRecovery(recoveryLock, markerHash, locked);
-    let sourceVerified = false;
+    let releaseLock = false;
     try {
       const contents = this.readImportRecoveryMarker(recoveryPath);
+      if (!contents) {
+        // 잠그는 사이 표식이 사라졌다. 다른 창이 끝낸 것이 확인되면 복구할 것이 없으므로 이 창의 잠금만 푼다.
+        releaseLock = this.isImportSettled(storagePath, source);
+        if (!releaseLock) { throw this.unreadableImportRecoveryMarker(recoveryPath); }
+        return;
+      }
       if (createHash('sha256').update(contents).digest('hex') !== markerHash) { throw locked(); }
-      sourceVerified = true;
+      releaseLock = true;
       this.recoverImportFiles(storagePath, recoveryPath, contents);
     } finally {
       // 살아 있는 소유자는 인수할 수 없다. 정리 중 빈/불완전 lock도 새 소유자에게 넘기지 않는다.
-      if (sourceVerified) {
+      if (releaseLock) {
         for (const token of owner.tokens) { fs.unlinkSync(token); }
         fs.rmdirSync(owner.generationPath);
         fs.rmdirSync(recoveryLock);
@@ -1695,16 +1698,41 @@ export class StorageService {
     }
   }
 
-  private readImportRecoveryMarker(recoveryPath: string): Buffer {
+  /** 살아 있는 다른 창은 가져오기를 마친 뒤에만 표식을 지운다. 종료된 창의 것은 원본이 모두 복구됐는지 대조한다. */
+  private isImportSettled(storagePath: string, source: Buffer): boolean {
+    try {
+      const recovery = this.asObject(JSON.parse(source.toString('utf8')), 'Import recovery');
+      const ownerPid = Number(recovery.ownerPid);
+      if (!Number.isSafeInteger(ownerPid) || ownerPid <= 0) { return false; }
+      if (ownerPid !== process.pid) {
+        try { process.kill(ownerPid, 0); return true; }
+        catch (error: unknown) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') { return false; } }
+      }
+      const files = this.asArray<{ name?: unknown; contents?: unknown }>(recovery.files, 'Import recovery files');
+      return files.length === StorageService.IMPORT_FILES.length && StorageService.IMPORT_FILES.every((name, index) => {
+        const filePath = path.join(storagePath, name);
+        const contents = fs.existsSync(filePath) ? fs.readFileSync(filePath).toString('base64') : null;
+        return files[index].name === name && files[index].contents === contents;
+      });
+    } catch { return false; }
+  }
+
+  /** 표식이 없으면 null이다. 있는데 읽을 수 없으면 복구 원본을 보존하도록 알린다. */
+  private readImportRecoveryMarker(recoveryPath: string): Buffer | null {
     try {
       const stat = fs.lstatSync(recoveryPath);
       if (!stat.isFile() || stat.isSymbolicLink()) { throw new Error('Recovery source is not a regular file.'); }
       return fs.readFileSync(recoveryPath);
-    } catch {
-      const lockPath = `${recoveryPath}.lock`;
-      const lockNotice = fs.existsSync(lockPath) ? `Workspace backup recovery is locked at ${lockPath}. ` : '';
-      throw new Error(`${lockNotice}Workspace backup recovery marker is missing or unreadable at ${recoveryPath}. Preserve the entire profile, lock contents and pre-import backup. Restore or verify the profile against the pre-import backup before proceeding.`);
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return null; }
+      throw this.unreadableImportRecoveryMarker(recoveryPath);
     }
+  }
+
+  private unreadableImportRecoveryMarker(recoveryPath: string): Error {
+    const lockPath = `${recoveryPath}.lock`;
+    const lockNotice = fs.existsSync(lockPath) ? `Workspace backup recovery is locked at ${lockPath}. ` : '';
+    return new Error(`${lockNotice}Workspace backup recovery marker is missing or unreadable at ${recoveryPath}. Preserve the entire profile, lock contents and pre-import backup. Restore or verify the profile against the pre-import backup before proceeding.`);
   }
 
   private claimImportRecovery(recoveryLock: string, markerHash: string, locked: () => Error): { tokens: string[]; generationPath: string } {

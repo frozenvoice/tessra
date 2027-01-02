@@ -592,7 +592,7 @@ export class ResponseCompareService {
           continue;
         }
 
-        if (index + 3 < tokens.length && tokens[index + 1].type === 'self' && tokens[index + 2].type === 'close') {
+        if (index + 2 < tokens.length && tokens[index + 1].type === 'self' && tokens[index + 2].type === 'close') {
           lines.push(this.repeatIndent(depth, indent) + token.value + tokens[index + 1].value + tokens[index + 2].value);
           index += 3;
           continue;

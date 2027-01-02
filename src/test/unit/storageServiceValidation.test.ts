@@ -263,7 +263,7 @@ describe('StorageService environment variable change merge', () => {
     const result = storage.applyEnvironmentVariableChanges('env-1', baseline, [
       { key: 'baseUrl', value: 'https://new.test', enabled: true },
       { key: 'keepMe', value: 'old', enabled: true },
-      { key: 'added', value: 'script-value', enabled: false },
+      { key: 'added', value: 'script-value', enabled: true },
     ]);
 
     assert.deepStrictEqual(result, {
@@ -274,7 +274,7 @@ describe('StorageService environment variable change merge', () => {
     assert.deepStrictEqual(storage.getEnvironment('env-1')?.variables, [
       { key: 'baseUrl', value: 'https://new.test', enabled: true },
       { key: 'keepMe', value: 'edited-by-user', enabled: true },
-      { key: 'added', value: 'script-value', enabled: false },
+      { key: 'added', value: 'script-value', enabled: true },
     ]);
   });
 

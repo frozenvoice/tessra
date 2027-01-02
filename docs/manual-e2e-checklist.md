@@ -23,6 +23,7 @@ Covered by `e2e/specs/*` against a real VS Code Electron host + localhost fixtur
 - Request More narrow-viewport geometry (`e2e/specs/18-request-more-narrow.spec.ts`)
 - Path Variable occurrence resolution UI (`e2e/specs/19-path-variable-resolution-ui.spec.ts`)
 - Body text single-scroll-owner (`e2e/specs/20-body-scroll-ownership.spec.ts`)
+- Restored unsaved edits, per-tab split height, full JSON expand, socket cleanup, Workspace variables → environment, and replacing a running collection (`e2e/specs/36-panel-state-consistency.spec.ts`)
 - Response tab keyboard navigation and immediate editor-close draft preservation (`e2e/specs/21-accessibility-and-draft.spec.ts`, #21/#22)
 - Environment/profile switch during a held HTTP response, with storage isolation (`e2e/specs/23-execution-context.spec.ts`)
 - HTML Preview local bundle/nonce CSP and hostile HTML sanitization (`e2e/specs/24-html-preview.spec.ts`)

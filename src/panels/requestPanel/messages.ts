@@ -6,6 +6,7 @@ export const INCOMING_WEBVIEW_MESSAGE_TYPES = new Set<string>([
   MessageType.SaveEnvironmentVars,
   MessageType.SaveWorkspaceVariables,
   MessageType.OpenWorkspaceVariables,
+  MessageType.OpenActiveEnvironment,
   MessageType.SecretVariableAction,
   MessageType.CopyAsCurl,
   MessageType.CopyResponseBody,

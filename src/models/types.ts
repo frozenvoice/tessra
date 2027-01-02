@@ -135,6 +135,8 @@ export interface TabState {
   durationMs?: number;
   pinned?: boolean;
   requestId?: string;
+  /** 저장본과 다른 편집이 있는 탭의 저장본. 복원한 뒤에도 미저장 상태를 판정한다. */
+  savedSnapshot?: string;
 }
 
 // HTTP 요청 정의
@@ -230,6 +232,7 @@ export enum MessageType {
   SaveEnvironmentVars = 'saveEnvironmentVars',
   SaveWorkspaceVariables = 'saveWorkspaceVariables',
   OpenWorkspaceVariables = 'openWorkspaceVariables',
+  OpenActiveEnvironment = 'openActiveEnvironment',
   SecretVariableAction = 'secretVariableAction',
   CopyAsCurl = 'copyAsCurl',
   CopyResponseBody = 'copyResponseBody',
@@ -303,6 +306,7 @@ export interface SendRequestMessage extends RequestSettings {
 
 export interface SaveRequestMessage extends RequestSettings {
   type: MessageType.SaveRequest;
+  tabId?: string;
   requestId?: string;
   requestType?: 'http' | 'websocket';
   method: HttpMethod;
@@ -344,6 +348,7 @@ export interface SecretVariableActionMessage {
 }
 
 export interface OpenWorkspaceVariablesMessage { type: MessageType.OpenWorkspaceVariables }
+export interface OpenActiveEnvironmentMessage { type: MessageType.OpenActiveEnvironment }
 
 export interface CopyAsCurlMessage {
   type: MessageType.CopyAsCurl;
@@ -465,6 +470,7 @@ export interface PickFileMessage {
   type: MessageType.PickFile;
   target: 'binary' | 'formdata';
   rowId?: string;
+  tabId?: string;
 }
 
 export interface GenerateCodeMessage {
@@ -632,6 +638,7 @@ export interface PickFileResultMessage {
   type: MessageType.PickFileResult;
   target: 'binary' | 'formdata';
   rowId?: string;
+  tabId?: string;
   filePath?: string;
 }
 
@@ -681,6 +688,7 @@ export type IncomingWebviewMessage =
   | SaveWorkspaceVariablesMessage
   | SecretVariableActionMessage
   | OpenWorkspaceVariablesMessage
+  | OpenActiveEnvironmentMessage
   | CopyAsCurlMessage
   | CopyResponseBodyMessage
   | CopyToClipboardMessage

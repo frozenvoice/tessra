@@ -224,6 +224,16 @@ function handleBodyEditorUndoRedoShortcut(tab, textarea, event) {
   return true;
 }
 
+/** 본문 textarea가 숨은 타입에서도 타입 변환을 되돌릴 수 있게 한다. 입력란의 글자 편집은 브라우저가 되돌린다. */
+function handleBodyPanelUndoRedoShortcut(mc, event) {
+  if (!isBodyUndoRedoShortcut(event) || event.target.closest('textarea, input:not([type="checkbox"])')) return;
+  var tab = tabs.find(function(t) { return t.id === activeTabId; });
+  if (!tab) return;
+  // 현재 행 내용을 먼저 담아야 다시 실행했을 때 편집한 값이 돌아온다.
+  saveActiveTabState();
+  handleBodyEditorUndoRedoShortcut(tab, mc.querySelector('.js-body'), event);
+}
+
 function shouldEnableBodySyntaxHighlight(bodyType, isWebSocket) {
   var normalized = normalizeBodyType(bodyType);
   return !isWebSocket && (normalized === 'json' || normalized === 'xml');
@@ -520,6 +530,8 @@ function handleBodyTypeSelectChange(mc, selectEl) {
     toType: nextType,
     canConvert: canConvert,
     onAction: function(action) {
+      // 대화상자가 사라진 뒤에도 바로 Ctrl+Z로 되돌릴 수 있도록 누른 자리로 포커스를 돌려준다.
+      selectEl.focus();
       if (action === 'cancel') {
         selectEl.value = prevType;
         return;
@@ -578,7 +590,8 @@ function bindRequestBodyEditor(mc) {
   mc.querySelector('.js-body-type')?.addEventListener('change', (e) => {
     handleBodyTypeSelectChange(mc, e.target);
   });
-  
+  mc.querySelector('.js-body-panel')?.addEventListener('keydown', function(e) { handleBodyPanelUndoRedoShortcut(mc, e); });
+
   var initBodyType = mc.querySelector('.js-body-type')?.value || 'none';
   if (initBodyType !== 'none' && !isWebSocketTab(tabs.find(t => t.id === activeTabId))) syncAutoContentType(mc, initBodyType);
 

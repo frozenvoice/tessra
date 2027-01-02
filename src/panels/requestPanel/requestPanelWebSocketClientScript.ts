@@ -94,6 +94,7 @@ function websocketConnect(tab) {
   tab.websocketMessages = [];
   tab.error = null;
   tab.response = null;
+  tab.sseView = null;
   tab.responseTab = 'resBody';
   tab.lastEvent = 'websocket';
   renderTabBar();

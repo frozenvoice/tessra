@@ -22,6 +22,7 @@ import {
   createUnresolvedVariableError,
   findPayloadUnresolvedVariables,
   findUnresolvedVariables,
+  getActiveBodyInputs,
   normalizeBodyType,
   normalizeMethod,
   ResolvedRequestSettings,
@@ -114,15 +115,18 @@ export async function prepareExecutableRequest(
 
   const finalHeaders = mergeDefaultAndRequestHeaders(defaultHeaders, resolvedHeaders);
   const finalParams = coalesceQueryParams(resolvedUrl, resolvedParams);
+  const activeBody = getActiveBodyInputs(bodyType, {
+    body: resolvedBody, formData: resolvedFormData, binaryFilePath: resolvedBinaryFilePath,
+  });
   const unresolvedVariables = findUnresolvedVariables(
     resolvedUrl,
     finalHeaders,
     finalParams,
-    resolvedBody,
+    activeBody.body,
     requestState.auth,
     vars
   );
-  unresolvedVariables.push(...findPayloadUnresolvedVariables(resolvedFormData, resolvedBinaryFilePath, vars));
+  unresolvedVariables.push(...findPayloadUnresolvedVariables(activeBody.formData, activeBody.binaryFilePath, vars));
   if (unresolvedVariables.length > 0) {
     return {
       ok: false,

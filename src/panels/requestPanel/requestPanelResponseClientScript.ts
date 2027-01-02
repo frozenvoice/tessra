@@ -563,9 +563,7 @@ function buildHttpResponseAreaHtml(tab) {
     const previewAvailable = (lang === 'html' && hasHtmlPreview(tab)) || !!getImagePreviewInfo(tab);
     const activeResponseTab = tab.responseTab === 'resPreview' && !previewAvailable
       ? 'resBody'
-      : tab.responseTab === 'resCookies' && cookieCount === 0
-        ? 'resBody'
-        : tab.responseTab || 'resBody';
+      : tab.responseTab || 'resBody';
     const showBody = activeResponseTab === 'resBody';
     const showCookies = activeResponseTab === 'resCookies';
     const showHeaders = activeResponseTab === 'resHeaders';
@@ -1037,13 +1035,7 @@ function bindResponseViewerEvents(mc) {
 
   // Expand All
   mc.querySelector('.js-expand-all')?.addEventListener('click', () => {
-    const tc = mc.querySelector('.js-res-tree');
-    if (tc) {
-      tc.querySelectorAll('.jt-children[data-lazy-node]').forEach(el => hydrateLazyJsonNode(tc, el));
-    }
-    mc.querySelectorAll('.js-res-tree .jt-children').forEach(el => el.classList.remove('collapsed'));
-    mc.querySelectorAll('.js-res-tree button.jt-toggle').forEach(el => { el.setAttribute('aria-expanded', 'true'); });
-    mc.querySelectorAll('.js-res-tree .jt-ellipsis').forEach(el => el.classList.add('hidden'));
+    expandAllJsonNodes(mc.querySelector('.js-res-tree'));
   });
 
   // Collapse All
@@ -1237,6 +1229,29 @@ function hydrateLazyJsonNode(treeContainer, childrenEl) {
   childrenEl.innerHTML = html;
 }
 
+/**
+ * 펼친 자리에서 새로 나온 지연 노드까지 이어서 그린다. 한 번에 그리는 행 수를 넘기면 남은 노드는
+ * 접힌 표시(... +N)로 두므로, 빠진 항목이 펼쳐진 것처럼 보이지 않는다. 다시 누르면 이어서 펼친다.
+ */
+function expandAllJsonNodes(tree) {
+  if (!tree) return;
+  var maxRowsPerClick = 10000;
+  var renderedRows = 0;
+  var pending = Array.from(tree.querySelectorAll('.jt-children[data-lazy-node]'));
+  for (var i = 0; i < pending.length && renderedRows < maxRowsPerClick; i++) {
+    hydrateLazyJsonNode(tree, pending[i]);
+    renderedRows += pending[i].querySelectorAll('.jt-row').length;
+    pending[i].querySelectorAll('.jt-children[data-lazy-node]').forEach(function(node) { pending.push(node); });
+  }
+  tree.querySelectorAll('.jt-children').forEach(function(children) {
+    if (children.dataset.lazyNode) return;
+    children.classList.remove('collapsed');
+    var row = children.previousElementSibling;
+    row?.querySelector('button.jt-toggle')?.setAttribute('aria-expanded', 'true');
+    row?.querySelector('.jt-ellipsis')?.classList.add('hidden');
+  });
+}
+
 function resolveJsonPath(root, path) {
   if (!path || path === '$') return root;
   var rest = path.charAt(0) === '$' ? path.slice(1) : path;
@@ -1376,7 +1391,6 @@ function buildXPathFromStack(stack) {
 
 function extractXmlLinePaths(body) {
   var lines = String(body || '').split('\\n');
-  var tagPattern = /(<\\?[\\s\\S]*?\\?>|<!--[\\s\\S]*?-->|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|<\\/[^>]+>|<[^>]+\\/\\s*>|<[^>]+>)/g;
   var stack = [];
   var childCounters = [Object.create(null)];
 
@@ -1385,15 +1399,11 @@ function extractXmlLinePaths(body) {
     if (!trimmed || trimmed.indexOf('<') < 0) return '';
 
     var linePath = '';
-    var match;
-    tagPattern.lastIndex = 0;
-    while ((match = tagPattern.exec(trimmed)) !== null) {
-      var tag = match[1];
-      if (tag.startsWith('<?') || tag.startsWith('<!--') || tag.startsWith('<![CDATA[')) {
-        continue;
-      }
+    for (var token of TessraClientRuntime.xmlTokenize(trimmed)) {
+      var tag = token.value;
+      if (token.type !== 'open' && token.type !== 'self' && token.type !== 'close') continue;
 
-      if (tag.startsWith('</')) {
+      if (token.type === 'close') {
         if (!linePath && stack.length) {
           linePath = buildXPathFromStack(stack);
         }
@@ -1416,7 +1426,7 @@ function extractXmlLinePaths(body) {
       childCounters.push(Object.create(null));
       linePath = buildXPathFromStack(stack);
 
-      if (/\\/\\s*>$/.test(tag)) {
+      if (token.type === 'self') {
         stack.pop();
         childCounters.pop();
       }
@@ -1596,7 +1606,9 @@ function syncResponseSearch(mc) {
   var matches = findResponseSearchMatches(displayBody, query, searchState);
   var activeIndex = normalizeResponseSearchIndex(searchState.index, matches.length);
 
-  if (query && lang === 'json') {
+  // 다른 응답 탭을 보는 중에는 숨겨 둔 본문을 드러내지 않는다. Body로 돌아오면 다시 맞춘다.
+  var bodyTabActive = mc.querySelector('.js-res-tabs .tab.active')?.dataset.tab === 'resBody';
+  if (query && lang === 'json' && bodyTabActive) {
     setJsonBodyMode(mc, 'raw');
   }
 

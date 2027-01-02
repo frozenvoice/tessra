@@ -36,7 +36,9 @@ describe('Collection tree mutations', () => {
     const api = {
       workspace: { getConfiguration: () => ({ get: (key: string, fallback: unknown) =>
         key === 'workspaceProfile' ? profile : fallback }) },
-      EventEmitter: class { fire() {} },
+      EventEmitter: class { private listeners: Array<() => void> = [];
+        event = (listener: () => void) => { this.listeners.push(listener); return { dispose() {} }; };
+        fire() { this.listeners.forEach(listener => listener()); } },
       DataTransferItem: class { constructor(readonly value: unknown) {} },
       window: {
         showQuickPick: async (picks: Array<{ label: string }>) => pickTarget(picks),
@@ -261,6 +263,44 @@ describe('Collection tree mutations', () => {
       assert.deepStrictEqual(storage.getCollections(), [first, { ...second, items: [] }]);
     });
   }
+
+  it('moves a folder intact when one of its own items is dragged with it', () => {
+    const child: CollectionItem = { id: 'child', name: 'Child', type: 'folder', children: [] };
+    const parent = { ...folder, children: [child] };
+    const target = { id: 'target', name: 'Target', items: [] };
+    storage.saveCollections([{ ...initial, items: [parent] }, target]);
+    const transfer = new Map() as unknown as DataTransfer;
+    tree.handleDrag([{ kind: 'folder', collectionId: initial.id, item: child }, { kind: 'folder', collectionId: initial.id, item: parent }], transfer);
+    tree.handleDrop({ kind: 'collection', collection: target }, transfer);
+    assert.deepStrictEqual(storage.getCollections(), [{ ...initial, items: [] }, { ...target, items: [parent] }]);
+  });
+
+  it('keeps the chosen environment while its file is unreadable and applies it again once repaired', () => {
+    storage.saveEnvironments([{ id: 'env', name: 'Env', variables: [] }]);
+    environments.activeEnvId = 'env';
+    const file = path.join(directory, 'environments.json');
+    const valid = fs.readFileSync(file);
+    let restored = 0;
+    environments.onDidRestoreActiveEnvironment(() => { restored++; });
+    fs.writeFileSync(file, '{ broken');
+    environments.reloadFromStorage();
+    assert.strictEqual(environments.activeEnvId, null);
+    assert.strictEqual(storage.getActiveEnvironmentId(), 'env');
+    environments.refresh();
+    assert.strictEqual(restored, 0);
+    fs.writeFileSync(file, valid);
+    assert.strictEqual(environments.activeEnvId, 'env', 'the next send uses it without another command');
+    environments.refresh();
+    assert.strictEqual(restored, 1);
+  });
+
+  it('keeps the previous active environment when the new choice cannot be saved', () => {
+    storage.saveEnvironments([{ id: 'a', name: 'A', variables: [] }, { id: 'b', name: 'B', variables: [] }]);
+    environments.activeEnvId = 'a';
+    storage.saveActiveEnvironmentId = () => { throw new Error('Synthetic write failure'); };
+    assert.throws(() => { environments.activeEnvId = 'b'; }, /Synthetic/);
+    assert.strictEqual(environments.activeEnvId, 'a');
+  });
 
   it('does not move an ambiguous source or destination item in a collection', () => {
     const ambiguous = { ...initial, items: [folder, { ...folder, name: 'Other' }] };

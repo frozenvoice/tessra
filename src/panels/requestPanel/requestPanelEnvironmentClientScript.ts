@@ -293,7 +293,8 @@ function revealEnvironmentEditor() {
 
 function toggleEnvironmentEditor() {
   if (!editingEnvId) {
-    vscode.postMessage({ type: 'switchEnvironment' });
+    // Workspace 변수를 편집하던 중이면 환경을 다시 고르게 하지 않고 활성 환경 편집기로 돌아간다.
+    vscode.postMessage({ type: envEditorScope === 'workspace' && currentEnvName ? 'openActiveEnvironment' : 'switchEnvironment' });
     return;
   }
   if (isEnvironmentEditorOpen()) {
@@ -405,9 +406,8 @@ document.getElementById('openWorkspaceVariablesBtn')?.addEventListener('click', 
 window.addEventListener('beforeunload', clearSecretReveals);
 window.addEventListener('pagehide', clearSecretReveals);
 envVarRows.addEventListener('focusout', () => {
-  if (refreshingEnvironmentRows || !canEditEnvironmentVariables()) return;
-  clearTimeout(envSaveTimer);
-  envAutoSave();
+  if (refreshingEnvironmentRows) return;
+  flushPendingEnvironmentSave();
 });
 refreshEnvironmentEditorSummary();
 syncEnvironmentEditorControls();

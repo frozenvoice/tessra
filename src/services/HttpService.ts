@@ -224,6 +224,8 @@ export class HttpService {
         if (currentOrigin !== nextOrigin) {
           // 교차 origin 리다이렉트에서는 인증성 헤더를 보수적으로 제거한다.
           deleteSensitiveRedirectHeaders(nextHeaders);
+          // 직접 지정한 Host는 처음 서버를 가리킨다. 새 서버에는 그 주소에서 만든 Host를 보낸다.
+          deleteHeaderCaseInsensitive(nextHeaders, 'host');
         }
 
         if (statusCode === 303 || ((statusCode === 301 || statusCode === 302) && currentMethod === 'POST')) {
@@ -274,7 +276,8 @@ export class HttpService {
         const transport = isHttps ? https : http;
         const requestOptions: http.RequestOptions & { rejectUnauthorized?: boolean } = {
           method: currentMethod,
-          hostname: parsedUrl.hostname,
+          // URL의 IPv6 주소에 붙는 대괄호는 이름 해석에 넘기지 않는다. Host 헤더에는 Node가 다시 붙인다.
+          hostname: parsedUrl.hostname.replace(/^\[(.*)\]$/, '$1'),
           port: parsedUrl.port || (isHttps ? 443 : 80),
           path: parsedUrl.pathname + parsedUrl.search,
           headers: HttpService.withBodyLength(currentHeaders, requestBody),
@@ -315,7 +318,13 @@ export class HttpService {
             );
             if (settled) { res.resume(); return; }
             if (redirectTarget) {
-              res.resume();
+              // 보여 주지 않는 본문도 내려받는 크기는 일반 응답과 같은 한도로 제한한다.
+              let discardedSize = 0;
+              res.on('data', (chunk: Buffer) => {
+                if (!isCurrentAttempt() || !checkDeadline()) { return; }
+                discardedSize += chunk.length;
+                if (discardedSize > maxResponseSizeBytes) { safeReject(HttpService.createMaxSizeError(maxResponseSizeBytes)); }
+              });
               res.on('end', () => {
                 if (!isCurrentAttempt() || !checkDeadline()) { return; }
                 request.setTimeout(0);

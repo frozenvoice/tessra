@@ -146,6 +146,12 @@ export async function startFixtureServer(options?: { slowMs?: number }): Promise
         return;
       }
 
+      if (parsed.pathname === '/tree') {
+        const range = (size: number) => Array.from({ length: size }, (_, index) => index);
+        json(res, 200, { groups: range(30).map((group) => ({ group, rows: range(30).map((row) => ({ name: `leaf-${group}-${row}` })) })) });
+        return;
+      }
+
       if (parsed.pathname === '/large') {
         const payload = { pad: 'x'.repeat(1024 * 64) };
         json(res, 200, payload);
